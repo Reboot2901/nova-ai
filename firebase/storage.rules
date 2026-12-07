@@ -1,0 +1,12 @@
+rules_version = '2';
+
+// NOVA AI — Restrictive Deny-by-Default Storage Rules (Phase 1 Placeholder)
+// Authenticated user-ownership rules will be implemented and verified
+// with Firebase Emulator Suite in Phase 3.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

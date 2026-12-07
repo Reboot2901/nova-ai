@@ -1,0 +1,143 @@
+"""FastAPI application entrypoint for NOVA AI backend."""
+
+from __future__ import annotations
+
+import logging
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.routes import router as api_v1_router
+from app.core.config import Settings, get_settings
+from app.security.logging import configure_logging
+from app.security.middleware import (
+    RequestSizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+    SlidingWindowRateLimitMiddleware,
+)
+from app.services.gemini_service import GeminiService
+from app.services.storage import NovaStorage
+
+logger = logging.getLogger(__name__)
+
+
+def create_app(
+    *,
+    settings: Settings | None = None,
+    storage: NovaStorage | None = None,
+    gemini: GeminiService | None = None,
+) -> FastAPI:
+    """Create and configure the NOVA AI FastAPI application."""
+    resolved_settings = settings or get_settings()
+    configure_logging(resolved_settings.nova_log_level)
+
+    resolved_storage = storage or NovaStorage(resolved_settings.resolved_sqlite_path)
+    resolved_gemini = gemini or GeminiService(resolved_settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.started_at = time.monotonic()
+        logger.info(
+            "Starting %s (%s) in %s mode | AI configured=%s",
+            resolved_settings.nova_app_name,
+            resolved_settings.nova_version,
+            resolved_settings.nova_env,
+            resolved_gemini.is_configured,
+        )
+        resolved_storage.log_activity(
+            action="system.startup",
+            detail=(
+                f"NOVA Core backend online (AI provider: "
+                f"{'Configured' if resolved_gemini.is_configured else 'Unconfigured'})"
+            ),
+            status="info",
+            metadata={"version": resolved_settings.nova_version},
+        )
+        yield
+        logger.info("Shutting down %s backend", resolved_settings.nova_app_name)
+
+    app = FastAPI(
+        title="NOVA AI — Neural Optimised Virtual Assistant API",
+        version=resolved_settings.nova_version,
+        description=(
+            "Versioned REST & SSE API powering NOVA AI Phase 1 Foundation. "
+            "Includes readiness diagnostics, conversation persistence, streaming Gemini AI, "
+            "safe Phase 1 attachment previews, preferences, and audit logging."
+        ),
+        lifespan=lifespan,
+    )
+
+    app.state.settings = resolved_settings
+    app.state.storage = resolved_storage
+    app.state.gemini = resolved_gemini
+    app.state.started_at = time.monotonic()
+
+    # Security middlewares (order matters: CORS wraps responses cleanly)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_settings.allowed_origins_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization", "Accept"],
+    )
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(
+        RequestSizeLimitMiddleware,
+        max_bytes=resolved_settings.nova_max_request_bytes,
+    )
+    app.add_middleware(
+        SlidingWindowRateLimitMiddleware,
+        requests_per_minute=resolved_settings.nova_rate_limit_per_minute,
+    )
+
+    @app.exception_handler(HTTPException)
+    async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:
+        if isinstance(exc.detail, dict):
+            error_body = exc.detail
+        else:
+            error_body = {"code": f"HTTP_{exc.status_code}", "message": str(exc.detail)}
+        return JSONResponse(status_code=exc.status_code, content={"error": error_body})
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        _: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Invalid request payload.",
+                    "fields": [
+                        {
+                            "loc": ".".join(str(p) for p in err.get("loc", [])),
+                            "msg": err.get("msg", "Invalid value"),
+                        }
+                        for err in exc.errors()
+                    ],
+                }
+            },
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled backend exception: %s", type(exc).__name__)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error": {
+                    "code": "INTERNAL_SERVER_ERROR",
+                    "message": "An unexpected internal error occurred. Details were logged safely.",
+                }
+            },
+        )
+
+    app.include_router(api_v1_router)
+    return app
+
+
+app = create_app()

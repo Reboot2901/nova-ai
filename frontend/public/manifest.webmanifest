@@ -1,0 +1,17 @@
+{
+  "name": "NOVA AI — Neural Optimised Virtual Assistant",
+  "short_name": "NOVA AI",
+  "description": "Your world. Intelligently connected. Private personal intelligence platform.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070B14",
+  "theme_color": "#00D9FF",
+  "icons": [
+    {
+      "src": "/nova-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

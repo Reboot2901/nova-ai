@@ -1,0 +1,12 @@
+rules_version = '2';
+
+// NOVA AI — Restrictive Deny-by-Default Firestore Rules (Phase 1 Placeholder)
+// Authenticated user-ownership rules will be implemented and verified
+// with Firebase Emulator Suite in Phase 3.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

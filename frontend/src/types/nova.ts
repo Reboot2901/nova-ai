@@ -1,0 +1,182 @@
+export type NovaCoreState =
+  | 'standby'
+  | 'listening'
+  | 'thinking'
+  | 'speaking'
+  | 'executing'
+  | 'awaiting_approval'
+  | 'success'
+  | 'offline'
+  | 'error';
+
+export type ReadinessState =
+  | 'online'
+  | 'connected'
+  | 'active'
+  | 'ready'
+  | 'local_dev'
+  | 'unconfigured'
+  | 'offline'
+  | 'unavailable'
+  | 'error';
+
+export type NavModuleId =
+  | 'command-centre'
+  | 'ai-chat'
+  | 'voice-assistant'
+  | 'my-day'
+  | 'ai-agents'
+  | 'tasks-reminders'
+  | 'calendar'
+  | 'email'
+  | 'documents'
+  | 'research'
+  | 'cybersecurity'
+  | 'learning'
+  | 'system-monitor'
+  | 'lifestyle'
+  | 'automations'
+  | 'memory'
+  | 'approval-centre'
+  | 'activity-logs'
+  | 'security'
+  | 'settings';
+
+export interface HealthResponse {
+  status: 'ok' | 'degraded';
+  service: string;
+  version: string;
+  environment: string;
+  uptime_seconds: number;
+  storage_ready: boolean;
+  timestamp: string;
+}
+
+export interface ReadinessCheck {
+  key: string;
+  label: string;
+  status: ReadinessState;
+  display_status: string;
+  detail: string;
+  phase: number;
+}
+
+export interface SystemReadinessResponse {
+  overall_status: 'ready' | 'partial' | 'degraded';
+  ai_configured: boolean;
+  ai_provider: string;
+  default_model: string;
+  checked_at: string;
+  checks: ReadinessCheck[];
+  setup_guidance: string[];
+}
+
+export interface ModelCatalogItem {
+  id: string;
+  label: string;
+  provider: string;
+  tier: string;
+  description: string;
+  input_token_limit: number;
+  output_token_limit: number;
+  recommended: boolean;
+}
+
+export interface ModelsResponse {
+  default_model: string;
+  ai_configured: boolean;
+  models: ModelCatalogItem[];
+}
+
+export interface AgentDefinition {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  status: 'active' | 'planned';
+  phase: number;
+  permission_tier: 'core' | 'read_only' | 'standard' | 'sensitive';
+  allowed_tools: string[];
+  max_steps: number;
+  timeout_seconds: number;
+}
+
+export interface AgentsResponse {
+  active_count: number;
+  total_count: number;
+  agents: AgentDefinition[];
+}
+
+export interface UserPreferences {
+  preferred_name: string;
+  greeting_style: 'professional' | 'warm' | 'minimal';
+  tone: 'formal' | 'balanced' | 'casual';
+  response_length: 'concise' | 'balanced' | 'detailed';
+  preferred_model: string;
+  max_output_tokens: number;
+  temperature: number;
+  timezone: string;
+  animation_intensity: 'off' | 'subtle' | 'standard' | 'enhanced';
+  reduced_motion: boolean;
+  skip_startup_animation: boolean;
+  startup_voice_enabled: boolean;
+  ambient_particles: boolean;
+}
+
+export interface AttachmentContext {
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  extracted_text: string | null;
+  truncated: boolean;
+  processing_status: 'ready' | 'phase_6_pending';
+  note: string | null;
+}
+
+export interface MessageRecord {
+  id: string;
+  conversation_id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  model: string | null;
+  attachments: AttachmentContext[];
+  token_usage: Record<string, number> | null;
+  latency_ms: number | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  model: string;
+  message_count: number;
+  last_message_preview: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationDetail {
+  id: string;
+  title: string;
+  model: string;
+  created_at: string;
+  updated_at: string;
+  messages: MessageRecord[];
+}
+
+export interface ActivityLogItem {
+  id: string;
+  timestamp: string;
+  actor: string;
+  agent_id: string;
+  action: string;
+  status: 'success' | 'error' | 'blocked' | 'info';
+  detail: string;
+  metadata: Record<string, string | number | boolean | null>;
+}
+
+export interface ActivityLogResponse {
+  items: ActivityLogItem[];
+  total: number;
+}

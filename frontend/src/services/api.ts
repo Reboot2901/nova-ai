@@ -1,0 +1,288 @@
+import type {
+  ActivityLogResponse,
+  AgentsResponse,
+  AttachmentContext,
+  ConversationDetail,
+  ConversationSummary,
+  HealthResponse,
+  MessageRecord,
+  ModelsResponse,
+  SystemReadinessResponse,
+  UserPreferences,
+} from '../types/nova';
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') || '';
+
+export class NovaApiError extends Error {
+  code: string;
+  status: number;
+  setupHint?: string;
+
+  constructor(message: string, code = 'API_ERROR', status = 500, setupHint?: string) {
+    super(message);
+    this.name = 'NovaApiError';
+    this.code = code;
+    this.status = status;
+    this.setupHint = setupHint;
+  }
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: {
+        Accept: 'application/json',
+        ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...init?.headers,
+      },
+    });
+  } catch {
+    throw new NovaApiError(
+      'Unable to reach NOVA backend. Verify FastAPI is running on http://127.0.0.1:8000.',
+      'BACKEND_UNREACHABLE',
+      0,
+    );
+  }
+
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`;
+    let message = `Request failed (${response.status})`;
+    let setupHint: string | undefined;
+    try {
+      const body = await response.json();
+      if (body?.error) {
+        code = body.error.code || code;
+        message = body.error.message || message;
+        setupHint = body.error.setup_hint;
+      }
+    } catch {
+      // Ignore JSON parse failure on non-JSON responses
+    }
+    throw new NovaApiError(message, code, response.status, setupHint);
+  }
+
+  return (await response.json()) as T;
+}
+
+export const novaApi = {
+  getHealth: () => requestJson<HealthResponse>('/api/v1/health'),
+  getReadiness: () => requestJson<SystemReadinessResponse>('/api/v1/system/readiness'),
+  getModels: () => requestJson<ModelsResponse>('/api/v1/models'),
+  getAgents: () => requestJson<AgentsResponse>('/api/v1/agents'),
+  getPreferences: () => requestJson<UserPreferences>('/api/v1/preferences'),
+  savePreferences: (prefs: UserPreferences) =>
+    requestJson<UserPreferences>('/api/v1/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(prefs),
+    }),
+  listConversations: (query?: string) => {
+    const qs = query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+    return requestJson<ConversationSummary[]>(`/api/v1/conversations${qs}`);
+  },
+  createConversation: (payload: { title?: string; model?: string } = {}) =>
+    requestJson<ConversationSummary>('/api/v1/conversations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getConversation: (id: string) => requestJson<ConversationDetail>(`/api/v1/conversations/${id}`),
+  updateConversation: (id: string, payload: { title?: string; model?: string }) =>
+    requestJson<ConversationSummary>(`/api/v1/conversations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteConversation: (id: string) =>
+    requestJson<{ deleted: boolean; conversation_id: string }>(`/api/v1/conversations/${id}`, {
+      method: 'DELETE',
+    }),
+  previewAttachment: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return requestJson<AttachmentContext>('/api/v1/attachments/preview', {
+      method: 'POST',
+      body: form,
+    });
+  },
+  getActivity: (limit = 50) => requestJson<ActivityLogResponse>(`/api/v1/activity?limit=${limit}`),
+};
+
+export interface StreamHandlers {
+  onMeta?: (meta: {
+    conversation_id: string;
+    conversation_title: string;
+    model: string;
+    user_message?: MessageRecord;
+  }) => void;
+  onDelta: (text: string) => void;
+  onDone: (payload: {
+    conversation_id: string;
+    conversation_title: string;
+    assistant_message: MessageRecord | null;
+    stopped?: boolean;
+  }) => void;
+  onError: (err: NovaApiError) => void;
+}
+
+async function consumeSseStream(
+  url: string,
+  init: RequestInit,
+  handlers: StreamHandlers,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${url}`, init);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return;
+    }
+    handlers.onError(
+      new NovaApiError(
+        'Cannot connect to NOVA backend for streaming. Ensure FastAPI is running.',
+        'BACKEND_UNREACHABLE',
+        0,
+      ),
+    );
+    return;
+  }
+
+  if (!response.ok || !response.body) {
+    let message = `Streaming request failed (${response.status})`;
+    let code = `HTTP_${response.status}`;
+    let setupHint: string | undefined;
+    try {
+      const body = await response.json();
+      if (body?.error) {
+        message = body.error.message || message;
+        code = body.error.code || code;
+        setupHint = body.error.setup_hint;
+      }
+    } catch {
+      // Ignore parse failure
+    }
+    handlers.onError(new NovaApiError(message, code, response.status, setupHint));
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const dispatchEventBlock = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (!dataLines.length) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    if (eventName === 'meta') {
+      handlers.onMeta?.(
+        parsed as {
+          conversation_id: string;
+          conversation_title: string;
+          model: string;
+          user_message?: MessageRecord;
+        },
+      );
+    } else if (eventName === 'delta') {
+      if (typeof parsed.text === 'string') {
+        handlers.onDelta(parsed.text);
+      }
+    } else if (eventName === 'done') {
+      handlers.onDone(
+        parsed as {
+          conversation_id: string;
+          conversation_title: string;
+          assistant_message: MessageRecord | null;
+          stopped?: boolean;
+        },
+      );
+    } else if (eventName === 'error') {
+      handlers.onError(
+        new NovaApiError(
+          String(parsed.message || 'Streaming error occurred'),
+          String(parsed.code || 'STREAM_ERROR'),
+          500,
+          typeof parsed.setup_hint === 'string' ? parsed.setup_hint : undefined,
+        ),
+      );
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() ?? '';
+      for (const block of parts) {
+        if (block.trim()) dispatchEventBlock(block);
+      }
+    }
+    if (buffer.trim()) {
+      dispatchEventBlock(buffer);
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return;
+    }
+    handlers.onError(
+      new NovaApiError('Connection interrupted during streaming.', 'STREAM_INTERRUPTED', 0),
+    );
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function streamChat(
+  payload: {
+    conversation_id?: string | null;
+    message: string;
+    model?: string;
+    attachments?: AttachmentContext[];
+  },
+  handlers: StreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  await consumeSseStream(
+    '/api/v1/chat/stream',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify(payload),
+      signal,
+    },
+    handlers,
+  );
+}
+
+export async function streamRegenerate(
+  conversationId: string,
+  model: string | undefined,
+  handlers: StreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const qs = model ? `?model=${encodeURIComponent(model)}` : '';
+  await consumeSseStream(
+    `/api/v1/conversations/${conversationId}/regenerate${qs}`,
+    {
+      method: 'POST',
+      headers: { Accept: 'text/event-stream' },
+      signal,
+    },
+    handlers,
+  );
+}
