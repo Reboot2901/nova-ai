@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -11,10 +12,11 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import Response, StreamingResponse
 
 from app.agents.registry import NOVA_AGENTS
-from app.core.config import ALLOWED_MODEL_IDS, SUPPORTED_GEMINI_MODELS, Settings
+from app.core.config import ALLOWED_MODEL_IDS, Settings
 from app.models.schemas import (
     ActivityLogResponse,
     AgentsResponse,
+    AITestConnectionRequest,
     AttachmentContext,
     AuthStatusResponse,
     ChatRequest,
@@ -40,8 +42,9 @@ from app.models.schemas import (
     VoiceConfigResponse,
 )
 from app.security.auth import AuthenticatedUser, AuthService, get_auth_service, get_current_user
+from app.services.ai_providers import ProviderRegistry
 from app.services.attachments import process_attachment
-from app.services.gemini_service import GeminiService, NovaAIError
+from app.services.gemini_service import GeminiService, NovaAIError, StreamEvent
 from app.services.memory_service import (
     MemoryService,
     compute_expiry_iso,
@@ -72,6 +75,10 @@ def get_voice(request: Request) -> VoiceService:
 
 def get_memory(request: Request) -> MemoryService:
     return request.app.state.memory
+
+
+def get_providers(request: Request) -> ProviderRegistry:
+    return request.app.state.providers
 
 
 def _derive_conversation_title(message: str) -> str:
@@ -142,6 +149,23 @@ async def system_readiness(
     storage_ok = storage.ping()
     ai_ok = gemini.is_configured
     prefs = storage.get_preferences(default_model=settings.nova_default_model)
+    gemini.diagnostics.sync_configuration(
+        is_configured=ai_ok, default_model=prefs.preferred_model or settings.nova_default_model
+    )
+    diag_snap = gemini.diagnostics.snapshot(
+        is_configured=ai_ok,
+        discovered_count=gemini.router.discovery_metadata["discovered_count"],
+        operational_count=sum(
+            1
+            for m in gemini.router.get_catalog(is_configured=ai_ok)
+            if m.availability_status == "operational"
+        ),
+        routing_mode=prefs.ai_routing_mode,
+        auto_fallback_enabled=prefs.ai_auto_fallback,
+        fallback_models=prefs.ai_fallback_models,
+    )
+    ai_status = diag_snap["ai_status"]
+    ai_status_label = diag_snap["ai_status_label"]
     mem_count = storage.count_memories() if storage_ok else 0
     companion = request.app.state.companion
     companion_ok = await companion.ping()
@@ -154,12 +178,46 @@ async def system_readiness(
             "Set GEMINI_API_KEY in backend/.env (key from https://aistudio.google.com/apikey) "
             "and restart the backend to enable live AI responses."
         )
+    elif ai_status in ("service_degraded", "rate_limited", "provider_unavailable"):
+        setup_guidance.append(
+            f"AI Provider is currently '{ai_status_label}' "
+            f"({diag_snap['recent_error_code'] or 'upstream issue'}). "
+            "Use Auto Routing with Automatic Fallback or run Test AI Connection in Settings."
+        )
+    elif ai_status == "authentication_failed":
+        setup_guidance.append(
+            "Gemini API rejected the configured GEMINI_API_KEY. Verify the key in Google AI Studio."
+        )
     if not auth.is_firebase_ready:
         setup_guidance.append(
             "Firebase Auth & Firestore are unconfigured; running in single-user local dev mode "
             "with owner-scoped SQLite storage. Set FIREBASE_PROJECT_ID and credentials (or "
             "Firebase Emulator Suite) to enforce Firebase ID token auth."
         )
+
+    ai_detail = (
+        "Missing GEMINI_API_KEY in backend/.env"
+        if not ai_ok
+        else (
+            f"Last verified via {diag_snap['actual_model_last_used']} "
+            f"({diag_snap['response_latency_ms']} ms) · Routing: {prefs.ai_routing_mode}"
+            if diag_snap["actual_model_last_used"]
+            and ai_status in ("ai_operational", "fallback_active")
+            else f"{diag_snap['recent_error_message']}"
+            if diag_snap["recent_error_message"]
+            and ai_status
+            in (
+                "service_degraded",
+                "rate_limited",
+                "authentication_failed",
+                "provider_unavailable",
+            )
+            else (
+                f"API key configured via {settings.gemini_key_source} "
+                f"(selected: {prefs.preferred_model}); run chat or Test AI Connection."
+            )
+        )
+    )
 
     checks = [
         ReadinessCheck(
@@ -176,14 +234,9 @@ async def system_readiness(
         ReadinessCheck(
             key="ai_provider",
             label="AI Provider (Gemini)",
-            status="connected" if ai_ok else "unconfigured",
-            display_status="Configured" if ai_ok else "Unconfigured",
-            detail=(
-                f"Gemini SDK ready via {settings.gemini_key_source} "
-                f"(default: {settings.nova_default_model})"
-                if ai_ok
-                else "Missing GEMINI_API_KEY in backend/.env"
-            ),
+            status=ai_status,  # type: ignore[arg-type]
+            display_status=ai_status_label,
+            detail=ai_detail,
             phase=1,
         ),
         ReadinessCheck(
@@ -251,7 +304,10 @@ async def system_readiness(
             label="Agent Network",
             status="ready",
             display_status=f"Active ({active_agents}/{total_agents})",
-            detail="NOVA Core online; 11 specialised agents scheduled across Phases 4–8",
+            detail=(
+                f"{active_agents} of {total_agents} specialised NOVA agents active "
+                "with bounded tool isolation"
+            ),
             phase=1,
         ),
         ReadinessCheck(
@@ -288,14 +344,17 @@ async def system_readiness(
     ]
 
     overall: str = "ready"
-    if not storage_ok:
+    if not storage_ok or ai_status in ("authentication_failed", "provider_unavailable"):
         overall = "degraded"
-    elif not ai_ok:
+    elif not ai_ok or ai_status in ("service_degraded", "rate_limited"):
         overall = "partial"
 
     return SystemReadinessResponse(
         overall_status=overall,  # type: ignore[arg-type]
         ai_configured=ai_ok,
+        ai_status=ai_status,
+        ai_status_label=ai_status_label,
+        last_ai_success_at=diag_snap["last_successful_request"],
         ai_provider="Google Gemini (google-genai)",
         default_model=settings.nova_default_model,
         checked_at=utc_now_iso(),
@@ -306,14 +365,84 @@ async def system_readiness(
 
 @router.get("/models", response_model=ModelsResponse)
 async def list_models(
+    refresh: bool = Query(default=False),
     settings: Settings = Depends(get_app_settings),
     gemini: GeminiService = Depends(get_gemini),
 ) -> ModelsResponse:
+    discovered = await gemini.discover_models(force=refresh)
+    meta = gemini.router.discovery_metadata
     return ModelsResponse(
         default_model=settings.nova_default_model,
         ai_configured=gemini.is_configured,
-        models=[ModelCatalogItem(**m.to_dict()) for m in SUPPORTED_GEMINI_MODELS],
+        discovery_source=meta["discovery_source"],
+        discovered_at=meta["discovered_at"],
+        models=[ModelCatalogItem(**m.to_dict()) for m in discovered],
     )
+
+
+@router.get("/ai/diagnostics")
+async def get_ai_diagnostics(
+    storage: NovaStorage = Depends(get_storage),
+    gemini: GeminiService = Depends(get_gemini),
+    providers: ProviderRegistry = Depends(get_providers),
+    settings: Settings = Depends(get_app_settings),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
+    catalog = await gemini.discover_models(force=False)
+    gemini.diagnostics.sync_configuration(
+        is_configured=gemini.is_configured,
+        default_model=prefs.preferred_model or settings.nova_default_model,
+    )
+    operational_count = sum(1 for m in catalog if m.availability_status == "operational")
+    diag = gemini.diagnostics.snapshot(
+        is_configured=gemini.is_configured,
+        discovered_count=len(catalog),
+        operational_count=operational_count,
+        routing_mode=prefs.ai_routing_mode,
+        auto_fallback_enabled=prefs.ai_auto_fallback,
+        fallback_models=prefs.ai_fallback_models,
+    )
+    diag["discovery"] = gemini.router.discovery_metadata
+    diag["providers"] = await providers.list_providers()
+    diag["models"] = [m.to_dict() for m in catalog]
+    return diag
+
+
+@router.post("/ai/test-connection")
+async def test_ai_connection(
+    payload: AITestConnectionRequest | None = None,
+    storage: NovaStorage = Depends(get_storage),
+    gemini: GeminiService = Depends(get_gemini),
+    settings: Settings = Depends(get_app_settings),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
+    req_model = payload.model if payload and payload.model else prefs.preferred_model
+    allow_fb = payload.allow_fallback if payload else False
+    result = await gemini.test_connection(
+        model=req_model,
+        prefs=prefs,
+        allow_fallback=allow_fb,
+    )
+    storage.log_activity(
+        action="ai.connection_tested",
+        detail=(
+            f"Connection test {'succeeded' if result['ok'] else 'failed'} "
+            f"(requested={result['requested_model']}, used={result['model_used']}, "
+            f"status={result['ai_status_label']})"
+        ),
+        status="success" if result["ok"] else "error",
+        actor=user.email or user.uid,
+        owner_id=user.uid,
+        metadata={
+            "requested_model": result["requested_model"],
+            "model_used": result["model_used"],
+            "latency_ms": result["latency_ms"],
+            "error_code": result["error_code"],
+        },
+    )
+    return result
 
 
 @router.get("/agents", response_model=AgentsResponse)
@@ -339,10 +468,13 @@ async def get_preferences(
 async def update_preferences(
     prefs: UserPreferences,
     storage: NovaStorage = Depends(get_storage),
+    gemini: GeminiService = Depends(get_gemini),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> UserPreferences:
-    if prefs.preferred_model not in ALLOWED_MODEL_IDS:
+    known = gemini.router.known_model_ids(is_configured=gemini.is_configured)
+    valid_ids = ALLOWED_MODEL_IDS | known
+    if prefs.preferred_model not in valid_ids:
         prefs.preferred_model = settings.nova_default_model
     saved = storage.save_preferences(prefs, owner_id=user.uid)
     storage.log_activity(
@@ -579,13 +711,16 @@ async def list_conversations(
 async def create_conversation(
     payload: CreateConversationRequest,
     storage: NovaStorage = Depends(get_storage),
+    gemini: GeminiService = Depends(get_gemini),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> ConversationSummary:
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
+    known = gemini.router.known_model_ids(is_configured=gemini.is_configured)
+    valid_ids = ALLOWED_MODEL_IDS | known
     model = (
         payload.model
-        if payload.model in ALLOWED_MODEL_IDS
+        if payload.model in valid_ids
         else prefs.preferred_model or settings.nova_default_model
     )
     conv = storage.create_conversation(
@@ -637,9 +772,12 @@ async def update_conversation(
     conversation_id: str,
     payload: UpdateConversationRequest,
     storage: NovaStorage = Depends(get_storage),
+    gemini: GeminiService = Depends(get_gemini),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> ConversationSummary:
-    if payload.model is not None and payload.model not in ALLOWED_MODEL_IDS:
+    known = gemini.router.known_model_ids(is_configured=gemini.is_configured)
+    valid_ids = ALLOWED_MODEL_IDS | known
+    if payload.model is not None and payload.model not in valid_ids:
         raise HTTPException(
             status_code=400,
             detail={"code": "INVALID_MODEL", "message": f"Unsupported model '{payload.model}'."},
@@ -895,6 +1033,53 @@ def _build_temp_history(payload: ChatRequest, model: str) -> list[MessageRecord]
     return messages
 
 
+async def _iter_stream_events(
+    *,
+    gemini: GeminiService,
+    history: list[MessageRecord],
+    prefs: UserPreferences,
+    model: str,
+    recalled_memories: list[MemoryRecord],
+    routing_mode: str | None = None,
+    cancel_event: asyncio.Event | None = None,
+) -> AsyncIterator[StreamEvent]:
+    """Iterate rich StreamEvents while remaining compatible with legacy stream_chat stubs."""
+    if type(gemini).stream_chat is not GeminiService.stream_chat:
+        last_usage: dict[str, int] | None = None
+        async for delta, usage in gemini.stream_chat(
+            history=history,
+            prefs=prefs,
+            model=model,
+            recalled_memories=recalled_memories,
+        ):
+            if usage:
+                last_usage = usage
+            yield StreamEvent(kind="delta", text=delta, model=model, token_usage=usage)
+        yield StreamEvent(
+            kind="done",
+            model=model,
+            token_usage=last_usage,
+            meta={
+                "requested_model": model,
+                "model_used": model,
+                "fallback_used": False,
+                "fallback_reason": None,
+                "retry_count": 0,
+            },
+        )
+        return
+
+    async for ev in gemini.stream_chat_events(
+        history=history,
+        prefs=prefs,
+        model=model,
+        recalled_memories=recalled_memories,
+        routing_mode=routing_mode,  # type: ignore[arg-type]
+        cancel_event=cancel_event,
+    ):
+        yield ev
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def chat_completion(
     payload: ChatRequest,
@@ -928,7 +1113,13 @@ async def chat_completion(
         except NovaAIError as err:
             raise HTTPException(
                 status_code=err.status_code,
-                detail={"code": err.code, "message": err.message, "setup_hint": err.setup_hint},
+                detail={
+                    "code": err.code,
+                    "message": err.message,
+                    "setup_hint": err.setup_hint,
+                    "retryable": err.retryable,
+                    "attempted_models": err.attempted_models,
+                },
             ) from err
         assistant_msg = MessageRecord(
             id=f"tmp-a-{uuid.uuid4().hex[:8]}",
@@ -945,18 +1136,24 @@ async def chat_completion(
             conversation_title="Temporary Session (Not Saved)",
             user_message=user_msg,
             assistant_message=assistant_msg,
+            requested_model=result.requested_model or model,
+            model_used=result.model,
+            fallback_used=result.fallback_used,
+            fallback_reason=result.fallback_reason,
+            retry_count=result.retry_count,
         )
 
+    existing_conv: ConversationDetail | None = None
     if payload.conversation_id:
-        conv = storage.get_conversation(payload.conversation_id, owner_id=user.uid)
-        if not conv:
+        existing_conv = storage.get_conversation(payload.conversation_id, owner_id=user.uid)
+        if not existing_conv:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "CONVERSATION_NOT_FOUND", "message": "Conversation not found."},
             )
-        conv_id = conv.id
-        conv_title = conv.title
-        if conv.title == "New Conversation" and len(conv.messages) == 0:
+        conv_id = existing_conv.id
+        conv_title = existing_conv.title
+        if existing_conv.title == "New Conversation" and len(existing_conv.messages) == 0:
             conv_title = _derive_conversation_title(payload.message)
             storage.update_conversation(conv_id, title=conv_title, model=model, owner_id=user.uid)
     else:
@@ -964,23 +1161,40 @@ async def chat_completion(
         created = storage.create_conversation(title=conv_title, model=model, owner_id=user.uid)
         conv_id = created.id
 
-    user_msg = storage.add_message(
-        conversation_id=conv_id,
-        role="user",
-        content=payload.message.strip(),
-        model=model,
-        attachments=payload.attachments,
-    )
+    # Duplicate-user-message guard when retrying a failed response
+    reused_user: MessageRecord | None = None
+    if (
+        payload.reuse_last_user_message
+        and existing_conv is not None
+        and existing_conv.messages
+        and existing_conv.messages[-1].role == "user"
+        and existing_conv.messages[-1].content.strip() == payload.message.strip()
+    ):
+        reused_user = existing_conv.messages[-1]
+
+    if reused_user is not None:
+        user_msg = reused_user
+    else:
+        user_msg = storage.add_message(
+            conversation_id=conv_id,
+            role="user",
+            content=payload.message.strip(),
+            model=model,
+            attachments=payload.attachments,
+        )
     updated_conv = storage.get_conversation(conv_id, owner_id=user.uid)
     assert updated_conv is not None
 
     try:
-        result = await gemini.generate_chat(
-            history=updated_conv.messages,
-            prefs=prefs,
-            model=model,
-            recalled_memories=recalled,
-        )
+        gen_kwargs: dict = {
+            "history": updated_conv.messages,
+            "prefs": prefs,
+            "model": model,
+            "recalled_memories": recalled,
+        }
+        if type(gemini).generate_chat is GeminiService.generate_chat:
+            gen_kwargs["routing_mode"] = payload.routing_mode
+        result = await gemini.generate_chat(**gen_kwargs)
     except NovaAIError as err:
         storage.log_activity(
             action="chat.error",
@@ -996,7 +1210,10 @@ async def chat_completion(
                 "code": err.code,
                 "message": err.message,
                 "setup_hint": err.setup_hint,
+                "retryable": err.retryable,
+                "attempted_models": err.attempted_models,
                 "conversation_id": conv_id,
+                "user_message_id": user_msg.id,
             },
         ) from err
 
@@ -1010,13 +1227,20 @@ async def chat_completion(
     )
     storage.log_activity(
         action="chat.completed",
-        detail=f"Completed response via {result.model} ({len(recalled)} memories recalled)",
+        detail=(
+            f"Completed response via {result.model}"
+            + (f" (fallback from {model})" if result.fallback_used else "")
+            + f" ({len(recalled)} memories recalled)"
+        ),
         status="success",
         actor=user.email or user.uid,
         owner_id=user.uid,
         metadata={
             "conversation_id": conv_id,
             "model": result.model,
+            "requested_model": model,
+            "fallback_used": result.fallback_used,
+            "retry_count": result.retry_count,
             "latency_ms": result.latency_ms,
             "recalled_memories": len(recalled),
         },
@@ -1027,6 +1251,11 @@ async def chat_completion(
         conversation_title=conv_title,
         user_message=user_msg,
         assistant_message=assistant_msg,
+        requested_model=result.requested_model or model,
+        model_used=result.model,
+        fallback_used=result.fallback_used,
+        fallback_reason=result.fallback_reason,
+        retry_count=result.retry_count,
     )
 
 
@@ -1042,6 +1271,7 @@ async def chat_stream(
 ) -> StreamingResponse:
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
     model = gemini.resolve_model(payload.model, prefs)
+    effective_mode = payload.routing_mode or prefs.ai_routing_mode
     recalled = await _retrieve_relevant_memories(
         prompt=payload.message,
         prefs=prefs,
@@ -1062,34 +1292,45 @@ async def chat_stream(
         conv_id = "temporary"
         conv_title = "Temporary Session (Not Saved)"
     else:
+        existing_conv: ConversationDetail | None = None
         if payload.conversation_id:
-            conv = storage.get_conversation(payload.conversation_id, owner_id=user.uid)
-            if not conv:
+            existing_conv = storage.get_conversation(payload.conversation_id, owner_id=user.uid)
+            if not existing_conv:
                 raise HTTPException(
                     status_code=404,
                     detail={"code": "CONVERSATION_NOT_FOUND", "message": "Conversation not found."},
                 )
-            conv_id = conv.id
-            conv_title = conv.title
-            if conv.title == "New Conversation" and len(conv.messages) == 0:
+            conv_id = existing_conv.id
+            conv_title = existing_conv.title
+            if existing_conv.title == "New Conversation" and len(existing_conv.messages) == 0:
                 conv_title = _derive_conversation_title(payload.message)
                 storage.update_conversation(
                     conv_id, title=conv_title, model=model, owner_id=user.uid
                 )
-            elif conv.model != model:
+            elif existing_conv.model != model:
                 storage.update_conversation(conv_id, model=model, owner_id=user.uid)
         else:
             conv_title = _derive_conversation_title(payload.message)
             created = storage.create_conversation(title=conv_title, model=model, owner_id=user.uid)
             conv_id = created.id
 
-        user_msg = storage.add_message(
-            conversation_id=conv_id,
-            role="user",
-            content=payload.message.strip(),
-            model=model,
-            attachments=payload.attachments,
-        )
+        # Prevent duplicate user messages when retrying after a failed/interrupted attempt
+        if (
+            payload.reuse_last_user_message
+            and existing_conv is not None
+            and existing_conv.messages
+            and existing_conv.messages[-1].role == "user"
+            and existing_conv.messages[-1].content.strip() == payload.message.strip()
+        ):
+            user_msg = existing_conv.messages[-1]
+        else:
+            user_msg = storage.add_message(
+                conversation_id=conv_id,
+                role="user",
+                content=payload.message.strip(),
+                model=model,
+                attachments=payload.attachments,
+            )
         conv_detail = storage.get_conversation(conv_id, owner_id=user.uid)
         assert conv_detail is not None
         history = conv_detail.messages
@@ -1101,6 +1342,8 @@ async def chat_stream(
                 "conversation_id": conv_id,
                 "conversation_title": conv_title,
                 "model": model,
+                "requested_model": model,
+                "routing_mode": effective_mode,
                 "temporary": payload.temporary,
                 "user_message": user_msg.model_dump(),
                 "recalled_memories": [
@@ -1117,21 +1360,43 @@ async def chat_stream(
         )
         chunks: list[str] = []
         usage_meta: dict[str, int] | None = None
+        actual_model = model
+        fallback_used = False
+        fallback_reason: str | None = None
+        retry_count = 0
         start = time.perf_counter()
+        cancel_ev = asyncio.Event()
 
         try:
-            async for delta, usage in gemini.stream_chat(
+            async for ev in _iter_stream_events(
+                gemini=gemini,
                 history=history,
                 prefs=prefs,
                 model=model,
                 recalled_memories=recalled,
+                routing_mode=effective_mode,
+                cancel_event=cancel_ev,
             ):
                 if await request.is_disconnected():
+                    cancel_ev.set()
                     break
-                chunks.append(delta)
-                if usage:
-                    usage_meta = usage
-                yield _sse_event("delta", {"text": delta})
+                if ev.kind == "status" and ev.meta:
+                    yield _sse_event("status", ev.meta)
+                elif ev.kind == "delta":
+                    actual_model = ev.model or actual_model
+                    chunks.append(ev.text)
+                    if ev.token_usage:
+                        usage_meta = ev.token_usage
+                    yield _sse_event("delta", {"text": ev.text, "model": actual_model})
+                elif ev.kind == "done":
+                    if ev.model:
+                        actual_model = ev.model
+                    if ev.token_usage:
+                        usage_meta = ev.token_usage
+                    if ev.meta:
+                        fallback_used = bool(ev.meta.get("fallback_used", False))
+                        fallback_reason = ev.meta.get("fallback_reason")
+                        retry_count = int(ev.meta.get("retry_count", 0))
         except NovaAIError as err:
             if not payload.temporary:
                 storage.log_activity(
@@ -1140,7 +1405,12 @@ async def chat_stream(
                     status="error",
                     actor=user.email or user.uid,
                     owner_id=user.uid,
-                    metadata={"conversation_id": conv_id, "model": model, "error_code": err.code},
+                    metadata={
+                        "conversation_id": conv_id,
+                        "model": actual_model,
+                        "requested_model": model,
+                        "error_code": err.code,
+                    },
                 )
             yield _sse_event(
                 "error",
@@ -1148,7 +1418,11 @@ async def chat_stream(
                     "code": err.code,
                     "message": err.message,
                     "setup_hint": err.setup_hint,
+                    "retryable": err.retryable,
+                    "partial_content_received": err.partial_content_received or bool(chunks),
+                    "attempted_models": err.attempted_models,
                     "conversation_id": conv_id,
+                    "user_message_id": user_msg.id,
                 },
             )
             return
@@ -1163,7 +1437,7 @@ async def chat_stream(
                     conversation_id="temporary",
                     role="assistant",
                     content=full_text,
-                    model=model,
+                    model=actual_model,
                     token_usage=usage_meta,
                     latency_ms=latency_ms,
                     created_at=utc_now_iso(),
@@ -1173,22 +1447,26 @@ async def chat_stream(
                     conversation_id=conv_id,
                     role="assistant",
                     content=full_text,
-                    model=model,
+                    model=actual_model,
                     token_usage=usage_meta,
                     latency_ms=latency_ms,
                 )
                 storage.log_activity(
                     action="chat.stream_completed",
                     detail=(
-                        f"Streamed response via {model} in {latency_ms} ms "
-                        f"({len(recalled)} memories recalled)"
+                        f"Streamed response via {actual_model} in {latency_ms} ms"
+                        + (f" (fallback from {model})" if fallback_used else "")
+                        + f" ({len(recalled)} memories recalled)"
                     ),
                     status="success",
                     actor=user.email or user.uid,
                     owner_id=user.uid,
                     metadata={
                         "conversation_id": conv_id,
-                        "model": model,
+                        "model": actual_model,
+                        "requested_model": model,
+                        "fallback_used": fallback_used,
+                        "retry_count": retry_count,
                         "latency_ms": latency_ms,
                         "recalled_memories": len(recalled),
                     },
@@ -1199,6 +1477,11 @@ async def chat_stream(
                     "conversation_id": conv_id,
                     "conversation_title": conv_title,
                     "temporary": payload.temporary,
+                    "requested_model": model,
+                    "model_used": actual_model,
+                    "fallback_used": fallback_used,
+                    "fallback_reason": fallback_reason,
+                    "retry_count": retry_count,
                     "assistant_message": assistant_msg.model_dump(),
                 },
             )
@@ -1276,26 +1559,49 @@ async def regenerate_last_response(
                 "conversation_id": conversation_id,
                 "conversation_title": refreshed.title,
                 "model": resolved_model,
+                "requested_model": resolved_model,
                 "regenerated": True,
             },
         )
         chunks: list[str] = []
         usage_meta: dict[str, int] | None = None
+        actual_model = resolved_model
+        fallback_used = False
+        fallback_reason: str | None = None
+        retry_count = 0
         start = time.perf_counter()
+        cancel_ev = asyncio.Event()
 
         try:
-            async for delta, usage in gemini.stream_chat(
+            async for ev in _iter_stream_events(
+                gemini=gemini,
                 history=refreshed.messages,
                 prefs=prefs,
                 model=resolved_model,
                 recalled_memories=recalled,
+                routing_mode=prefs.ai_routing_mode,
+                cancel_event=cancel_ev,
             ):
                 if await request.is_disconnected():
+                    cancel_ev.set()
                     break
-                chunks.append(delta)
-                if usage:
-                    usage_meta = usage
-                yield _sse_event("delta", {"text": delta})
+                if ev.kind == "status" and ev.meta:
+                    yield _sse_event("status", ev.meta)
+                elif ev.kind == "delta":
+                    actual_model = ev.model or actual_model
+                    chunks.append(ev.text)
+                    if ev.token_usage:
+                        usage_meta = ev.token_usage
+                    yield _sse_event("delta", {"text": ev.text, "model": actual_model})
+                elif ev.kind == "done":
+                    if ev.model:
+                        actual_model = ev.model
+                    if ev.token_usage:
+                        usage_meta = ev.token_usage
+                    if ev.meta:
+                        fallback_used = bool(ev.meta.get("fallback_used", False))
+                        fallback_reason = ev.meta.get("fallback_reason")
+                        retry_count = int(ev.meta.get("retry_count", 0))
         except NovaAIError as err:
             storage.log_activity(
                 action="chat.regenerate_error",
@@ -1311,6 +1617,9 @@ async def regenerate_last_response(
                     "code": err.code,
                     "message": err.message,
                     "setup_hint": err.setup_hint,
+                    "retryable": err.retryable,
+                    "partial_content_received": err.partial_content_received or bool(chunks),
+                    "attempted_models": err.attempted_models,
                     "conversation_id": conversation_id,
                 },
             )
@@ -1324,23 +1633,33 @@ async def regenerate_last_response(
                 conversation_id=conversation_id,
                 role="assistant",
                 content=full_text,
-                model=resolved_model,
+                model=actual_model,
                 token_usage=usage_meta,
                 latency_ms=latency_ms,
             )
             storage.log_activity(
                 action="chat.regenerated",
-                detail=f"Regenerated response via {resolved_model} in {latency_ms} ms",
+                detail=f"Regenerated response via {actual_model} in {latency_ms} ms",
                 status="success",
                 actor=user.email or user.uid,
                 owner_id=user.uid,
-                metadata={"conversation_id": conversation_id, "model": resolved_model},
+                metadata={
+                    "conversation_id": conversation_id,
+                    "model": actual_model,
+                    "fallback_used": fallback_used,
+                    "retry_count": retry_count,
+                },
             )
             yield _sse_event(
                 "done",
                 {
                     "conversation_id": conversation_id,
                     "conversation_title": refreshed.title,
+                    "requested_model": resolved_model,
+                    "model_used": actual_model,
+                    "fallback_used": fallback_used,
+                    "fallback_reason": fallback_reason,
+                    "retry_count": retry_count,
                     "assistant_message": assistant_msg.model_dump(),
                 },
             )

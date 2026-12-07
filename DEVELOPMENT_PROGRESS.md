@@ -320,3 +320,28 @@ Implement server-side Firebase Authentication with authorised allowlist enforcem
 
 ### Completion Percentage
 **100%** (All 8 Phases of NOVA AI v1.0.0 complete)
+
+---
+
+## AI Reliability & Intelligence Upgrade (v1.0.1)
+
+### Root Cause Resolved
+- **Upstream 503 Origin**: Live probes (`google-genai==1.75.0`) and backend logs confirmed Google upstream returned `503 UNAVAILABLE` ("experiencing high demand") on `gemini-3.8-flash`/`gemini-3.5-flash`, `504 DEADLINE_EXCEEDED` on `gemini-3.6-flash`/`3.7-flash`, and `429 RESOURCE_EXHAUSTED` on `gemini-4-neon`/`4-carbon` (free-tier quota), while `gemini-2.5-flash` (488ms), `gemini-3.5-flash-lite` (575ms), `gemini-flash-lite-latest`, and `gemini-3.1-flash-lite` were live (`200 OK`).
+- **Misleading Status Fixed**: Replaced single `AI Connected` badge (which only checked key presence) with 12 genuine operational states (`Unconfigured`, `AI Configured`, `Connecting`, `AI Operational`, `Processing`, `Retrying`, `Fallback Active`, `Service Degraded`, `Rate Limited`, `Authentication Failed`, `Provider Unavailable`, `Backend Offline`).
+- **SDK Retry Stacking & React StrictMode Duplicate Sends Fixed**: Disabled duplicate SDK retries (`HttpRetryOptions(attempts=1)`) in favour of NOVA's bounded exponential-backoff router, and added `inFlightRef` + `reuse_last_user_message` duplicate-message protection in `ChatPage.tsx` and `/api/v1/chat*`.
+
+### Implemented Features
+- [x] Dynamic model discovery via official `client.models.list()` (`GET /api/v1/models?refresh=true`) filtering out TTS/image/transcribe/robotics/retired models and tracking per-model runtime health
+- [x] Reusable `ModelRouter` (`backend/app/services/model_router.py`) supporting `auto`, `fast`, `balanced`, `advanced`, and `manual` modes, configurable fallback chains, automatic fallback toggle, and quota-safe routing
+- [x] Bounded exponential backoff with ±25% jitter, provider `Retry-After` parsing, total time cap, cancellation support, and strict partial-stream protection (`AI_STREAM_INTERRUPTED` — never silently restarts mid-stream)
+- [x] Modular `AIProviderInterface` & `ProviderRegistry` (`backend/app/services/ai_providers.py`) for Gemini (primary), Ollama (optional local), and OpenAI (optional future, disabled by default)
+- [x] **AI Diagnostics Dashboard** & live **Test AI Connection** (`GET /api/v1/ai/diagnostics`, `POST /api/v1/ai/test-connection`) inside Settings
+- [x] Chat UI upgrades: live retry progress, fallback active banner, **Retry Response** button preserving original user message without duplicates, actual model used shown under every reply, and routing mode selector
+
+### Reliability Test Results
+| Suite | Status | Notes |
+| --- | --- | --- |
+| Backend Pytest (including `tests/test_ai_reliability.py`) | **Passed** | `33/33` passed (mocked 503 retry, fallback routing, all-unavailable, 401 auth, 429 quota, 404 unsupported, mid-stream interruption, cancellation, duplicate-message prevention, secret redaction) |
+| Backend + Companion Ruff Lint | **Passed** | `0` errors |
+| Frontend Vitest + ESLint + `tsc -b && vite build` | **Passed** | `5/5` tests, `0` lint warnings/errors, clean production build |
+| Live Gemini API Verification (`127.0.0.1:8000`) | **Passed** | Discovered 19 chat models via live API; strict `gemini-3.8-flash` accurately reported `Service Degraded` (`AI_PROVIDER_OVERLOADED`), fallback routed to `gemini-3.5-flash-lite` in 877ms (`Fallback Active`), live SSE stream succeeded cleanly |

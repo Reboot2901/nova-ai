@@ -28,6 +28,7 @@ from app.security.middleware import (
     SecurityHeadersMiddleware,
     SlidingWindowRateLimitMiddleware,
 )
+from app.services.ai_providers import ProviderRegistry
 from app.services.auto_engine import AutoApprovalEngine
 from app.services.docs_rag import DocsRAGStore
 from app.services.gemini_service import GeminiService
@@ -77,6 +78,9 @@ def create_app(
         orchestrator=resolved_orchestrator,
     )
     resolved_ollama = OllamaService(resolved_settings)
+    resolved_providers = ProviderRegistry(
+        gemini=resolved_gemini, ollama=resolved_ollama, settings=resolved_settings
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -99,6 +103,8 @@ def create_app(
         )
         scheduler_task: asyncio.Task[None] | None = None
         if resolved_settings.nova_env != "test":
+            if resolved_gemini.is_configured:
+                asyncio.create_task(resolved_gemini.discover_models(force=True))
 
             async def _scheduler_loop() -> None:
                 while True:
@@ -142,6 +148,7 @@ def create_app(
     app.state.orchestrator = resolved_orchestrator
     app.state.auto_engine = resolved_auto_engine
     app.state.ollama = resolved_ollama
+    app.state.providers = resolved_providers
     app.state.started_at = time.monotonic()
 
     # Security middlewares (order matters: CORS wraps responses cleanly)

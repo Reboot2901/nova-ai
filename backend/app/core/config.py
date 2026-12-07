@@ -50,7 +50,7 @@ SUPPORTED_GEMINI_MODELS: tuple[ModelInfo, ...] = (
         model_id="gemini-3.8-flash",
         label="Gemini 3.8 Flash",
         tier="Balanced",
-        description="Fast, high-capability default model for daily reasoning, coding, and chat.",
+        description="Latest Gemini 3.8 Flash model for reasoning, coding, and daily chat.",
         input_limit=1_048_576,
         output_limit=65_536,
         recommended=True,
@@ -58,16 +58,40 @@ SUPPORTED_GEMINI_MODELS: tuple[ModelInfo, ...] = (
     ModelInfo(
         model_id="gemini-3.6-flash",
         label="Gemini 3.6 Flash",
-        tier="Fast",
-        description="Responsive general-purpose model for rapid everyday queries.",
+        tier="Balanced",
+        description="Responsive general-purpose Gemini 3.6 Flash model.",
         input_limit=1_048_576,
         output_limit=65_536,
     ),
     ModelInfo(
         model_id="gemini-3.5-flash-lite",
         label="Gemini 3.5 Flash-Lite",
-        tier="Lightweight",
-        description="Low-latency, cost-efficient model for quick questions and summaries.",
+        tier="Fast",
+        description="Low-latency, high-availability Flash-Lite model for rapid everyday queries.",
+        input_limit=1_048_576,
+        output_limit=65_536,
+    ),
+    ModelInfo(
+        model_id="gemini-2.5-flash",
+        label="Gemini 2.5 Flash",
+        tier="Reliable",
+        description="Stable, fast Gemini 2.5 Flash model for reliable fallback & daily chat.",
+        input_limit=1_048_576,
+        output_limit=65_536,
+    ),
+    ModelInfo(
+        model_id="gemini-3.1-flash-lite",
+        label="Gemini 3.1 Flash-Lite",
+        tier="Fast",
+        description="Lightweight Gemini 3.1 Flash-Lite fallback model.",
+        input_limit=1_048_576,
+        output_limit=65_536,
+    ),
+    ModelInfo(
+        model_id="gemini-4-hydrogen",
+        label="Gemini 4 Hydrogen",
+        tier="Advanced",
+        description="Next-generation Gemini 4 Hydrogen model for deeper reasoning.",
         input_limit=1_048_576,
         output_limit=65_536,
     ),
@@ -75,7 +99,7 @@ SUPPORTED_GEMINI_MODELS: tuple[ModelInfo, ...] = (
         model_id="gemini-4-neon",
         label="Gemini 4 Neon",
         tier="Advanced",
-        description="High-precision reasoning model for complex analysis and multi-step planning.",
+        description="High-precision Gemini 4 Neon model (subject to account quota tier).",
         input_limit=1_048_576,
         output_limit=65_536,
     ),
@@ -83,9 +107,9 @@ SUPPORTED_GEMINI_MODELS: tuple[ModelInfo, ...] = (
         model_id="gemini-4-carbon",
         label="Gemini 4 Carbon",
         tier="Flagship",
-        description="Maximum reasoning depth for demanding engineering and research tasks.",
+        description="Flagship Gemini 4 Carbon model (subject to account quota tier).",
         input_limit=1_048_576,
-        output_limit=65_536,
+        output_limit=32_768,
     ),
 )
 
@@ -147,6 +171,7 @@ class Settings(BaseSettings):
     ollama_base_url: str = Field(
         default="http://127.0.0.1:11434", alias="OLLAMA_BASE_URL"
     )
+    openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY")
 
     @property
     def allowed_origins_list(self) -> list[str]:

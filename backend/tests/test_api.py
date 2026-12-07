@@ -122,7 +122,8 @@ def test_readiness_unconfigured_vs_configured(tmp_path: Path) -> None:
         assert data["ai_configured"] is True
         assert data["overall_status"] == "ready"
         ai_check = next(c for c in data["checks"] if c["key"] == "ai_provider")
-        assert ai_check["status"] == "connected"
+        assert ai_check["status"] == "ai_configured"
+        assert ai_check["display_status"] == "AI Configured"
 
 
 def test_models_and_agents_registry(tmp_path: Path) -> None:

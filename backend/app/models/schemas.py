@@ -14,6 +14,16 @@ ReadinessState = Literal[
     "offline",
     "unavailable",
     "error",
+    "ai_configured",
+    "connecting",
+    "ai_operational",
+    "processing",
+    "retrying",
+    "fallback_active",
+    "service_degraded",
+    "rate_limited",
+    "authentication_failed",
+    "provider_unavailable",
 ]
 
 
@@ -39,6 +49,9 @@ class ReadinessCheck(BaseModel):
 class SystemReadinessResponse(BaseModel):
     overall_status: Literal["ready", "partial", "degraded"]
     ai_configured: bool
+    ai_status: str = "unconfigured"
+    ai_status_label: str = "Unconfigured"
+    last_ai_success_at: str | None = None
     ai_provider: str
     default_model: str
     checked_at: str
@@ -55,11 +68,20 @@ class ModelCatalogItem(BaseModel):
     input_token_limit: int
     output_token_limit: int
     recommended: bool = False
+    discovered: bool = False
+    supports_generation: bool = True
+    available_for_routing: bool = True
+    availability_status: str = "configured"
+    last_error_code: str | None = None
+    last_checked_at: str | None = None
+    last_latency_ms: int | None = None
 
 
 class ModelsResponse(BaseModel):
     default_model: str
     ai_configured: bool
+    discovery_source: str = "static_fallback"
+    discovered_at: str | None = None
     models: list[ModelCatalogItem]
 
 
@@ -88,6 +110,16 @@ class UserPreferences(BaseModel):
     tone: Literal["formal", "balanced", "casual"] = "balanced"
     response_length: Literal["concise", "balanced", "detailed"] = "concise"
     preferred_model: str = Field(default="gemini-3.8-flash", min_length=1, max_length=80)
+    ai_routing_mode: Literal["auto", "fast", "balanced", "advanced", "manual"] = "auto"
+    ai_auto_fallback: bool = True
+    ai_fallback_models: list[str] = Field(
+        default_factory=lambda: [
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-3.1-flash-lite",
+        ]
+    )
     max_output_tokens: int = Field(default=2048, ge=256, le=16384)
     temperature: float = Field(default=0.7, ge=0.0, le=1.5)
     timezone: str = Field(default="UTC", min_length=1, max_length=64)
@@ -277,8 +309,10 @@ class ChatRequest(BaseModel):
     conversation_id: str | None = Field(default=None, max_length=64)
     message: str = Field(min_length=1, max_length=24_000)
     model: str | None = Field(default=None, max_length=80)
+    routing_mode: Literal["auto", "fast", "balanced", "advanced", "manual"] | None = None
     attachments: list[AttachmentContext] = Field(default_factory=list, max_length=5)
     temporary: bool = False
+    reuse_last_user_message: bool = False
     history: list[dict[str, str]] = Field(default_factory=list, max_length=24)
 
 
@@ -287,6 +321,16 @@ class ChatResponse(BaseModel):
     conversation_title: str
     user_message: MessageRecord
     assistant_message: MessageRecord
+    requested_model: str | None = None
+    model_used: str | None = None
+    fallback_used: bool = False
+    fallback_reason: str | None = None
+    retry_count: int = 0
+
+
+class AITestConnectionRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=80)
+    allow_fallback: bool = False
 
 
 class ActivityLogItem(BaseModel):

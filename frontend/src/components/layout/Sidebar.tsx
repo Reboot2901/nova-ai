@@ -26,7 +26,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import type { NavModuleId } from '../../types/nova';
+import type { NavModuleId, ReadinessState } from '../../types/nova';
 import { NAV_GROUPS, NAV_ITEMS } from '../../utils/navigation';
 
 interface SidebarProps {
@@ -37,6 +37,8 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   aiConfigured: boolean;
+  aiStatus?: ReadinessState;
+  aiStatusLabel?: string;
   backendOnline: boolean;
 }
 
@@ -73,6 +75,8 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   aiConfigured,
+  aiStatus,
+  aiStatusLabel,
   backendOnline,
 }: SidebarProps) {
   const handleNavClick = (id: NavModuleId) => {
@@ -185,14 +189,28 @@ export function Sidebar({
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                !backendOnline ? 'bg-[#EF4444]' : aiConfigured ? 'bg-[#22C55E]' : 'bg-[#F59E0B]'
+                !backendOnline ||
+                aiStatus === 'authentication_failed' ||
+                aiStatus === 'provider_unavailable'
+                  ? 'bg-[#EF4444]'
+                  : aiStatus === 'ai_operational'
+                    ? 'bg-[#22C55E]'
+                    : aiStatus === 'service_degraded' ||
+                        aiStatus === 'rate_limited' ||
+                        aiStatus === 'fallback_active' ||
+                        aiStatus === 'retrying' ||
+                        !aiConfigured
+                      ? 'bg-[#F59E0B]'
+                      : 'bg-[#38BDF8]'
               }`}
               aria-hidden="true"
             />
             {!isIconOnly && (
               <div className="min-w-0">
                 <div className="text-xs font-medium text-[#E6F1FF] truncate">
-                  {!backendOnline ? 'Core Offline' : aiConfigured ? 'Gemini Ready' : 'AI Unconfigured'}
+                  {!backendOnline
+                    ? 'Backend Offline'
+                    : aiStatusLabel || (aiConfigured ? 'AI Configured' : 'Unconfigured')}
                 </div>
                 <div className="text-[10px] text-[#94A3B8] truncate">Local Dev Mode</div>
               </div>

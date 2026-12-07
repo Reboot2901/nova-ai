@@ -8,6 +8,7 @@ import type {
   ModelCatalogItem,
   NavModuleId,
   NovaCoreState,
+  ReadinessState,
   SystemReadinessResponse,
   UserPreferences,
   VoiceConfigResponse,
@@ -53,7 +54,15 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   greeting_style: 'professional',
   tone: 'balanced',
   response_length: 'concise',
-  preferred_model: 'gemini-3.6-flash',
+  preferred_model: 'gemini-3.8-flash',
+  ai_routing_mode: 'auto',
+  ai_auto_fallback: true,
+  ai_fallback_models: [
+    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-flash',
+    'gemini-3.1-flash-lite',
+  ],
   max_output_tokens: 2048,
   temperature: 0.7,
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -104,6 +113,10 @@ function NovaAppContent() {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [chatCoreState, setChatCoreState] = useState<NovaCoreState>('standby');
+  const [liveAiOverride, setLiveAiOverride] = useState<{
+    status: ReadinessState;
+    label: string;
+  } | null>(null);
   const [emergencyStop, setEmergencyStop] = useState<{
     active: boolean;
     reason: string;
@@ -267,6 +280,31 @@ function NovaAppContent() {
   const backendOnline = Boolean(readiness && !readinessError);
   const aiConfigured = Boolean(readiness?.ai_configured);
 
+  const effectiveAiStatus: ReadinessState = !backendOnline
+    ? 'backend_offline'
+    : liveAiOverride
+      ? liveAiOverride.status
+      : readiness?.ai_status || (aiConfigured ? 'ai_configured' : 'unconfigured');
+
+  const effectiveAiLabel = !backendOnline
+    ? 'Backend Offline'
+    : liveAiOverride
+      ? liveAiOverride.label
+      : readiness?.ai_status_label || (aiConfigured ? 'AI Configured' : 'Unconfigured');
+
+  const handleAiStatusChanged = useCallback(
+    (override?: { status: ReadinessState; label: string } | null) => {
+      setLiveAiOverride(override ?? null);
+      if (!override) {
+        void Promise.all([
+          novaApi.getReadiness().then((r) => setReadiness(r)).catch(() => null),
+          novaApi.getModels().then((m) => setModels(m.models)).catch(() => null),
+        ]);
+      }
+    },
+    [],
+  );
+
   const voice = useVoiceEngine({
     preferences,
     aiConfigured,
@@ -373,6 +411,8 @@ function NovaAppContent() {
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         aiConfigured={aiConfigured}
+        aiStatus={effectiveAiStatus}
+        aiStatusLabel={effectiveAiLabel}
         backendOnline={backendOnline}
       />
 
@@ -454,10 +494,7 @@ function NovaAppContent() {
             </button>
 
             <div className="hidden md:block">
-              <StatusBadge
-                status={!backendOnline ? 'offline' : aiConfigured ? 'connected' : 'unconfigured'}
-                label={!backendOnline ? 'Core Offline' : aiConfigured ? 'AI Connected' : 'AI Unconfigured'}
-              />
+              <StatusBadge status={effectiveAiStatus} label={effectiveAiLabel} />
             </div>
 
             {activeModule !== 'ai-chat' && (
@@ -582,6 +619,7 @@ function NovaAppContent() {
               onSelectConversation={setActiveConversationId}
               onConversationsChanged={refreshConversations}
               onActivityChanged={refreshActivity}
+              onAiStatusChanged={handleAiStatusChanged}
               onCoreStateChange={setChatCoreState}
               micActive={voice.micActive}
               interimTranscript={voice.interimTranscript}
@@ -684,6 +722,7 @@ function NovaAppContent() {
               voiceConfig={voiceConfig}
               onSave={handleSavePreferences}
               onReplayStartup={() => setShowStartup(true)}
+              onRefreshSystem={loadBootstrap}
             />
           )}
 

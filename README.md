@@ -153,7 +153,9 @@ npm.cmd run build
 | `GET` | `/api/v1/health` | Liveness, version, uptime, SQLite status |
 | `GET` | `/api/v1/auth/status` | Active auth mode (Firebase vs Local Dev) & signed-in user |
 | `GET` | `/api/v1/system/readiness` | Real subsystem connectivity & setup guidance |
-| `GET` | `/api/v1/models` | Configured Gemini model catalog |
+| `GET` | `/api/v1/models` | Dynamically discovered Gemini chat models & live availability (`?refresh=true`) |
+| `GET` | `/api/v1/ai/diagnostics` | Live AI operational status, latency, retries, fallbacks & provider registry |
+| `POST` | `/api/v1/ai/test-connection` | Executes a small real generation probe to verify live model availability |
 | `GET` | `/api/v1/agents` | Registry of all 12 NOVA agents & rollout status |
 | `GET` / `PUT` | `/api/v1/preferences` | Persistent user identity, model, tone & motion settings |
 | `GET` / `POST` | `/api/v1/conversations` | List/search or create conversations |

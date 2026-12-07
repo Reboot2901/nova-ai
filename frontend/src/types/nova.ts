@@ -18,7 +18,20 @@ export type ReadinessState =
   | 'unconfigured'
   | 'offline'
   | 'unavailable'
-  | 'error';
+  | 'error'
+  | 'ai_configured'
+  | 'connecting'
+  | 'ai_operational'
+  | 'processing'
+  | 'retrying'
+  | 'fallback_active'
+  | 'service_degraded'
+  | 'rate_limited'
+  | 'authentication_failed'
+  | 'provider_unavailable'
+  | 'backend_offline';
+
+export type RoutingMode = 'auto' | 'fast' | 'balanced' | 'advanced' | 'manual';
 
 export type NavModuleId =
   | 'command-centre'
@@ -66,6 +79,9 @@ export interface ReadinessCheck {
 export interface SystemReadinessResponse {
   overall_status: 'ready' | 'partial' | 'degraded';
   ai_configured: boolean;
+  ai_status?: ReadinessState;
+  ai_status_label?: string;
+  last_ai_success_at?: string | null;
   ai_provider: string;
   default_model: string;
   checked_at: string;
@@ -82,12 +98,83 @@ export interface ModelCatalogItem {
   input_token_limit: number;
   output_token_limit: number;
   recommended: boolean;
+  discovered?: boolean;
+  supports_generation?: boolean;
+  available_for_routing?: boolean;
+  availability_status?:
+    | 'operational'
+    | 'configured'
+    | 'degraded'
+    | 'rate_limited'
+    | 'unavailable'
+    | 'unconfigured';
+  last_error_code?: string | null;
+  last_checked_at?: string | null;
+  last_latency_ms?: number | null;
 }
 
 export interface ModelsResponse {
   default_model: string;
   ai_configured: boolean;
+  discovery_source?: string;
+  discovered_at?: string | null;
   models: ModelCatalogItem[];
+}
+
+export interface AIProviderStatusItem {
+  id: string;
+  name: string;
+  kind: 'cloud' | 'local';
+  enabled: boolean;
+  configured: boolean;
+  availability: string;
+  requires_billing: boolean;
+  notes: string;
+}
+
+export interface AIDiagnosticsResponse {
+  ai_status: ReadinessState;
+  ai_status_label: string;
+  configured_provider: string;
+  api_configured: boolean;
+  backend_connected: boolean;
+  selected_model: string;
+  actual_model_last_used: string | null;
+  routing_mode: RoutingMode;
+  auto_fallback_enabled: boolean;
+  fallback_models: string[];
+  last_successful_request: string | null;
+  last_failed_request: string | null;
+  response_latency_ms: number | null;
+  recent_error_code: string | null;
+  recent_error_message: string | null;
+  retry_count: number;
+  fallback_count: number;
+  last_token_usage: Record<string, number> | null;
+  models_discovered_count: number;
+  operational_models_count: number;
+  provider_availability: string;
+  discovery: {
+    discovery_source: string;
+    discovered_at: string | null;
+    discovered_count: number;
+  };
+  providers: AIProviderStatusItem[];
+  models: ModelCatalogItem[];
+}
+
+export interface AITestConnectionResponse {
+  ok: boolean;
+  ai_status: ReadinessState;
+  ai_status_label: string;
+  requested_model: string;
+  model_used: string | null;
+  fallback_used: boolean;
+  attempted_models?: string[];
+  latency_ms: number;
+  token_usage?: Record<string, number> | null;
+  error_code: string | null;
+  message: string;
 }
 
 export interface AgentDefinition {
@@ -115,6 +202,9 @@ export interface UserPreferences {
   tone: 'formal' | 'balanced' | 'casual';
   response_length: 'concise' | 'balanced' | 'detailed';
   preferred_model: string;
+  ai_routing_mode: RoutingMode;
+  ai_auto_fallback: boolean;
+  ai_fallback_models: string[];
   max_output_tokens: number;
   temperature: number;
   timezone: string;

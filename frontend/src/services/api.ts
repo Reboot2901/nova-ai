@@ -1,6 +1,8 @@
 import type {
   ActivityLogResponse,
   AgentsResponse,
+  AIDiagnosticsResponse,
+  AITestConnectionResponse,
   AttachmentContext,
   AuthStatusResponse,
   ConversationDetail,
@@ -13,6 +15,7 @@ import type {
   MessageRecord,
   ModelsResponse,
   RecalledMemoryItem,
+  RoutingMode,
   SystemReadinessResponse,
   TranscribeResponse,
   UserPreferences,
@@ -41,13 +44,25 @@ export class NovaApiError extends Error {
   code: string;
   status: number;
   setupHint?: string;
+  retryable?: boolean;
+  partialContentReceived?: boolean;
+  attemptedModels?: string[];
 
-  constructor(message: string, code = 'API_ERROR', status = 500, setupHint?: string) {
+  constructor(
+    message: string,
+    code = 'API_ERROR',
+    status = 500,
+    setupHint?: string,
+    extra?: { retryable?: boolean; partialContentReceived?: boolean; attemptedModels?: string[] },
+  ) {
     super(message);
     this.name = 'NovaApiError';
     this.code = code;
     this.status = status;
     this.setupHint = setupHint;
+    this.retryable = extra?.retryable;
+    this.partialContentReceived = extra?.partialContentReceived;
+    this.attemptedModels = extra?.attemptedModels;
   }
 }
 
@@ -96,7 +111,14 @@ export const novaApi = {
   getHealth: () => requestJson<HealthResponse>('/api/v1/health'),
   getAuthStatus: () => requestJson<AuthStatusResponse>('/api/v1/auth/status'),
   getReadiness: () => requestJson<SystemReadinessResponse>('/api/v1/system/readiness'),
-  getModels: () => requestJson<ModelsResponse>('/api/v1/models'),
+  getModels: (refresh = false) =>
+    requestJson<ModelsResponse>(`/api/v1/models${refresh ? '?refresh=true' : ''}`),
+  getAiDiagnostics: () => requestJson<AIDiagnosticsResponse>('/api/v1/ai/diagnostics'),
+  testAiConnection: (payload: { model?: string; allow_fallback?: boolean } = {}) =>
+    requestJson<AITestConnectionResponse>('/api/v1/ai/test-connection', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getAgents: () => requestJson<AgentsResponse>('/api/v1/agents'),
   getPreferences: () => requestJson<UserPreferences>('/api/v1/preferences'),
   savePreferences: (prefs: UserPreferences) =>
@@ -686,21 +708,40 @@ export const novaApi = {
   getActivity: (limit = 50) => requestJson<ActivityLogResponse>(`/api/v1/activity?limit=${limit}`),
 };
 
+export interface StreamStatusEvent {
+  state: 'retrying' | 'fallback' | 'connecting';
+  model?: string;
+  attempt?: number;
+  max_attempts?: number;
+  delay_ms?: number;
+  from_model?: string;
+  to_model?: string;
+  reason?: string;
+}
+
 export interface StreamHandlers {
   onMeta?: (meta: {
     conversation_id: string;
     conversation_title: string;
     model: string;
+    requested_model?: string;
+    routing_mode?: RoutingMode;
     temporary?: boolean;
     user_message?: MessageRecord;
     recalled_memories?: RecalledMemoryItem[];
     remember_suggestion?: string | null;
   }) => void;
-  onDelta: (text: string) => void;
+  onStatus?: (status: StreamStatusEvent) => void;
+  onDelta: (text: string, model?: string) => void;
   onDone: (payload: {
     conversation_id: string;
     conversation_title: string;
     temporary?: boolean;
+    requested_model?: string;
+    model_used?: string;
+    fallback_used?: boolean;
+    fallback_reason?: string | null;
+    retry_count?: number;
     assistant_message: MessageRecord | null;
     stopped?: boolean;
   }) => void;
@@ -783,18 +824,27 @@ async function consumeSseStream(
           conversation_id: string;
           conversation_title: string;
           model: string;
+          requested_model?: string;
+          routing_mode?: RoutingMode;
           user_message?: MessageRecord;
         },
       );
+    } else if (eventName === 'status') {
+      handlers.onStatus?.(parsed as unknown as StreamStatusEvent);
     } else if (eventName === 'delta') {
       if (typeof parsed.text === 'string') {
-        handlers.onDelta(parsed.text);
+        handlers.onDelta(parsed.text, typeof parsed.model === 'string' ? parsed.model : undefined);
       }
     } else if (eventName === 'done') {
       handlers.onDone(
         parsed as {
           conversation_id: string;
           conversation_title: string;
+          requested_model?: string;
+          model_used?: string;
+          fallback_used?: boolean;
+          fallback_reason?: string | null;
+          retry_count?: number;
           assistant_message: MessageRecord | null;
           stopped?: boolean;
         },
@@ -806,6 +856,13 @@ async function consumeSseStream(
           String(parsed.code || 'STREAM_ERROR'),
           500,
           typeof parsed.setup_hint === 'string' ? parsed.setup_hint : undefined,
+          {
+            retryable: typeof parsed.retryable === 'boolean' ? parsed.retryable : true,
+            partialContentReceived: Boolean(parsed.partial_content_received),
+            attemptedModels: Array.isArray(parsed.attempted_models)
+              ? (parsed.attempted_models as string[])
+              : undefined,
+          },
         ),
       );
     }
@@ -842,8 +899,10 @@ export async function streamChat(
     conversation_id?: string | null;
     message: string;
     model?: string;
+    routing_mode?: RoutingMode;
     attachments?: AttachmentContext[];
     temporary?: boolean;
+    reuse_last_user_message?: boolean;
     history?: Array<{ role: string; content: string }>;
   },
   handlers: StreamHandlers,

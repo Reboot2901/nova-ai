@@ -2,6 +2,15 @@
 
 All notable changes to **NOVA AI** are documented in this file.
 
+## [1.0.1] — 2026-12-07
+
+### Added & Fixed — AI Reliability & Intelligence Upgrade
+- **Dynamic Model Discovery** (`GET /api/v1/models?refresh=true`): Discovers authorised `generateContent` chat models directly from Google's official API, filters out non-chat/retired identifiers, and annotates live per-model health (`operational`, `degraded`, `rate_limited`, `unavailable`).
+- **Intelligent Model Router & Bounded Retries** (`backend/app/services/model_router.py`, `backend/app/services/gemini_service.py`): Supports `auto`, `fast`, `balanced`, `advanced`, and `manual` routing modes, configurable authorised fallback models, SDK retry deduplication (`HttpRetryOptions(attempts=1)`), jittered exponential backoff respecting provider retry hints, cancellation, and partial-stream safety (`AI_STREAM_INTERRUPTED`).
+- **Accurate 12-State AI Connection Status**: Replaced misleading `AI Connected` indicator with genuine operational states (`AI Configured`, `AI Operational`, `Processing`, `Retrying`, `Fallback Active`, `Service Degraded`, `Rate Limited`, `Authentication Failed`, `Provider Unavailable`, `Backend Offline`, `Unconfigured`).
+- **Modular Provider Registry & AI Diagnostics Dashboard** (`GET /api/v1/ai/diagnostics`, `POST /api/v1/ai/test-connection`, Settings page): Displays real latency, last verified model, retries, fallbacks, token usage, provider availability, and a functional **Test AI Connection** action.
+- **Chat Reliability UX**: Live retry/fallback notices, **Retry Response** button with duplicate-user-message prevention (`reuse_last_user_message`), React StrictMode duplicate-send fix, and actual model badge beneath every response.
+
 ## [1.0.0] — 2026-12-07
 
 ### Added — Phase 8: NOVA Vision, Local AI (Ollama), Real Analytics, PWA & v1.0.0 Release

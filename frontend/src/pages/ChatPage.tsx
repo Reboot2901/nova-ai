@@ -27,10 +27,18 @@ import type {
   MessageRecord,
   ModelCatalogItem,
   NovaCoreState,
+  ReadinessState,
   RecalledMemoryItem,
+  RoutingMode,
   UserPreferences,
 } from '../types/nova';
-import { NovaApiError, novaApi, streamChat, streamRegenerate } from '../services/api';
+import {
+  NovaApiError,
+  novaApi,
+  streamChat,
+  streamRegenerate,
+  type StreamStatusEvent,
+} from '../services/api';
 import { MarkdownContent } from '../components/chat/MarkdownContent';
 import { NovaCore } from '../components/core/NovaCore';
 import { formatBytes, formatRelativeTime } from '../utils/navigation';
@@ -47,6 +55,7 @@ interface ChatPageProps {
   onSelectConversation: (id: string | null) => void;
   onConversationsChanged: () => Promise<void>;
   onActivityChanged: () => Promise<void>;
+  onAiStatusChanged?: (liveOverride?: { status: ReadinessState; label: string } | null) => void;
   onCoreStateChange: (state: NovaCoreState) => void;
   micActive: boolean;
   interimTranscript: string;
@@ -74,6 +83,7 @@ export function ChatPage({
   onSelectConversation,
   onConversationsChanged,
   onActivityChanged,
+  onAiStatusChanged,
   onCoreStateChange,
   micActive,
   interimTranscript,
@@ -87,13 +97,28 @@ export function ChatPage({
   const [loadingConversation, setLoadingConversation] = useState(false);
 
   const [selectedModel, setSelectedModel] = useState(preferences.preferred_model || defaultModel);
+  const [routingMode, setRoutingMode] = useState<RoutingMode>(preferences.ai_routing_mode || 'auto');
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<AttachmentContext[]>([]);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
 
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
-  const [chatError, setChatError] = useState<{ message: string; setupHint?: string } | null>(null);
+  const [streamingModel, setStreamingModel] = useState<string | null>(null);
+  const [retryProgress, setRetryProgress] = useState<string | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<{
+    text: string;
+    attachments: AttachmentContext[];
+    conversationId: string | null;
+  } | null>(null);
+  const [chatError, setChatError] = useState<{
+    message: string;
+    code?: string;
+    setupHint?: string;
+    retryable?: boolean;
+    partialContent?: string;
+  } | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -107,12 +132,18 @@ export function ChatPage({
   const [memorySavedNotice, setMemorySavedNotice] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const consumedPendingRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setSelectedModel(preferences.preferred_model || defaultModel);
   }, [preferences.preferred_model, defaultModel]);
+
+  useEffect(() => {
+    setRoutingMode(preferences.ai_routing_mode || 'auto');
+  }, [preferences.ai_routing_mode]);
 
   // Search conversations via backend when query changes
   useEffect(() => {
@@ -179,25 +210,61 @@ export function ChatPage({
     });
   }, [conversationDetail?.messages.length, streamingText, preferences.reduced_motion]);
 
-  // Handle pending prompt launched from Command Centre or Roadmap pages
+  // Handle pending prompt launched from Command Centre or Roadmap pages (StrictMode safe)
   useEffect(() => {
-    if (!pendingPrompt || isStreaming) return;
+    if (!pendingPrompt) {
+      consumedPendingRef.current = null;
+      return;
+    }
+    if (inFlightRef.current || consumedPendingRef.current === pendingPrompt) return;
+    consumedPendingRef.current = pendingPrompt;
     const promptToRun = pendingPrompt;
     onConsumePendingPrompt();
     void sendPrompt(promptToRun);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingPrompt]);
 
-  const sendPrompt = async (promptText: string, attachedFiles: AttachmentContext[] = attachments) => {
+  const handleStreamStatus = (ev: StreamStatusEvent) => {
+    if (ev.state === 'retrying') {
+      setRetryProgress(
+        `Retrying ${ev.model || selectedModel} (attempt ${ev.attempt || 2}/${ev.max_attempts || 3}) after ${ev.reason || 'temporary overload'}...`,
+      );
+      onAiStatusChanged?.({ status: 'retrying', label: 'Retrying' });
+    } else if (ev.state === 'fallback') {
+      const notice = `Fallback Active: switched from ${ev.from_model} to ${ev.to_model} (${ev.reason || 'primary model unavailable'}).`;
+      setFallbackNotice(notice);
+      setRetryProgress(`Switching to authorised fallback model ${ev.to_model}...`);
+      setStreamingModel(ev.to_model || null);
+      onAiStatusChanged?.({ status: 'fallback_active', label: 'Fallback Active' });
+    }
+  };
+
+  const sendPrompt = async (
+    promptText: string,
+    attachedFiles: AttachmentContext[] = attachments,
+    options?: { reuseLastUserMessage?: boolean; overrideConversationId?: string | null },
+  ) => {
     const trimmed = promptText.trim();
-    if (!trimmed || isStreaming) return;
+    if (!trimmed || inFlightRef.current) return;
+
+    inFlightRef.current = true;
+    const reuseUser = Boolean(options?.reuseLastUserMessage);
+    const targetConvId =
+      options?.overrideConversationId !== undefined
+        ? options.overrideConversationId
+        : activeConversationId;
 
     setChatError(null);
+    setRetryProgress(null);
+    setFallbackNotice(null);
+    setLastFailedPrompt(null);
     setRememberSuggestion(null);
     setMemorySavedNotice(null);
     setIsStreaming(true);
     setStreamingText('');
+    setStreamingModel(selectedModel);
     onCoreStateChange('thinking');
+    onAiStatusChanged?.({ status: 'processing', label: 'Processing' });
 
     const prevTurnsForTemp = temporaryMode
       ? (conversationDetail?.messages ?? []).map((m) => ({ role: m.role, content: m.content }))
@@ -205,7 +272,7 @@ export function ChatPage({
 
     const optimisticUserMsg: MessageRecord = {
       id: `temp-${Date.now()}`,
-      conversation_id: temporaryMode ? 'temporary' : (activeConversationId ?? 'pending'),
+      conversation_id: temporaryMode ? 'temporary' : (targetConvId ?? 'pending'),
       role: 'user',
       content: trimmed,
       model: selectedModel,
@@ -216,30 +283,35 @@ export function ChatPage({
       created_at: new Date().toISOString(),
     };
 
-    setConversationDetail((prev) =>
-      prev
-        ? { ...prev, messages: [...prev.messages, optimisticUserMsg] }
-        : {
-            id: temporaryMode ? 'temporary' : 'pending',
-            title: temporaryMode ? 'Temporary Session (Not Saved)' : trimmed.slice(0, 50),
-            model: selectedModel,
-            created_at: optimisticUserMsg.created_at,
-            updated_at: optimisticUserMsg.created_at,
-            messages: [optimisticUserMsg],
-          },
-    );
+    if (!reuseUser) {
+      setConversationDetail((prev) =>
+        prev
+          ? { ...prev, messages: [...prev.messages, optimisticUserMsg] }
+          : {
+              id: temporaryMode ? 'temporary' : 'pending',
+              title: temporaryMode ? 'Temporary Session (Not Saved)' : trimmed.slice(0, 50),
+              model: selectedModel,
+              created_at: optimisticUserMsg.created_at,
+              updated_at: optimisticUserMsg.created_at,
+              messages: [optimisticUserMsg],
+            },
+      );
+    }
 
     const controller = new AbortController();
     abortRef.current = controller;
-    let resolvedConvId = activeConversationId;
+    let resolvedConvId = targetConvId;
+    let accumulatedPartial = '';
 
     await streamChat(
       {
-        conversation_id: temporaryMode ? null : activeConversationId,
+        conversation_id: temporaryMode ? null : targetConvId,
         message: trimmed,
         model: selectedModel,
+        routing_mode: routingMode,
         attachments: attachedFiles,
         temporary: temporaryMode,
+        reuse_last_user_message: reuseUser,
         history: prevTurnsForTemp,
       },
       {
@@ -255,24 +327,37 @@ export function ChatPage({
           setConversationDetail((prev) => {
             const existing = prev?.messages.filter((m) => m.id !== optimisticUserMsg.id) ?? [];
             const realUser = meta.user_message ?? optimisticUserMsg;
+            const alreadyPresent = existing.some((m) => m.id === realUser.id);
             return {
               id: meta.conversation_id,
               title: meta.conversation_title,
               model: meta.model,
               created_at: prev?.created_at ?? realUser.created_at,
               updated_at: realUser.created_at,
-              messages: [...existing, realUser],
+              messages: alreadyPresent ? existing : [...existing, realUser],
             };
           });
         },
-        onDelta: (delta) => {
+        onStatus: handleStreamStatus,
+        onDelta: (delta, modelUsed) => {
           onCoreStateChange('speaking');
+          setRetryProgress(null);
+          if (modelUsed) setStreamingModel(modelUsed);
+          accumulatedPartial += delta;
           setStreamingText((prev) => prev + delta);
         },
         onDone: async (done) => {
+          inFlightRef.current = false;
           setIsStreaming(false);
           setStreamingText('');
+          setRetryProgress(null);
           abortRef.current = null;
+          if (done.fallback_used && done.model_used) {
+            setFallbackNotice(
+              `Response generated via authorised fallback model ${done.model_used}` +
+                (done.fallback_reason ? ` (${done.fallback_reason})` : '.'),
+            );
+          }
           if (done.assistant_message) {
             setConversationDetail((prev) =>
               prev
@@ -289,14 +374,29 @@ export function ChatPage({
           } else {
             onCoreStateChange('standby');
           }
+          onAiStatusChanged?.(null);
           await Promise.all([onConversationsChanged(), onActivityChanged()]);
         },
         onError: async (err: NovaApiError) => {
+          inFlightRef.current = false;
           setIsStreaming(false);
           setStreamingText('');
+          setRetryProgress(null);
           abortRef.current = null;
-          setChatError({ message: err.message, setupHint: err.setupHint });
+          setLastFailedPrompt({
+            text: trimmed,
+            attachments: attachedFiles,
+            conversationId: resolvedConvId,
+          });
+          setChatError({
+            message: err.message,
+            code: err.code,
+            setupHint: err.setupHint,
+            retryable: err.retryable ?? true,
+            partialContent: accumulatedPartial.trim() || undefined,
+          });
           onCoreStateChange('error');
+          onAiStatusChanged?.(null);
           if (resolvedConvId) {
             await onConversationsChanged();
           }
@@ -305,6 +405,14 @@ export function ChatPage({
       },
       controller.signal,
     );
+  };
+
+  const handleRetryFailed = () => {
+    if (!lastFailedPrompt || inFlightRef.current) return;
+    void sendPrompt(lastFailedPrompt.text, lastFailedPrompt.attachments, {
+      reuseLastUserMessage: !temporaryMode && Boolean(lastFailedPrompt.conversationId),
+      overrideConversationId: lastFailedPrompt.conversationId,
+    });
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -333,17 +441,25 @@ export function ChatPage({
   const handleStopStreaming = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    inFlightRef.current = false;
     setIsStreaming(false);
     setStreamingText('');
+    setRetryProgress(null);
     onCoreStateChange('standby');
+    onAiStatusChanged?.(null);
   };
 
   const handleRegenerate = async () => {
-    if (!conversationDetail || conversationDetail.id === 'pending' || isStreaming) return;
+    if (!conversationDetail || conversationDetail.id === 'pending' || inFlightRef.current) return;
+    inFlightRef.current = true;
     setChatError(null);
+    setRetryProgress(null);
+    setFallbackNotice(null);
     setIsStreaming(true);
     setStreamingText('');
+    setStreamingModel(selectedModel);
     onCoreStateChange('thinking');
+    onAiStatusChanged?.({ status: 'processing', label: 'Processing' });
 
     // Optimistically remove last assistant message from UI
     setConversationDetail((prev) => {
@@ -362,14 +478,25 @@ export function ChatPage({
       conversationDetail.id,
       selectedModel,
       {
-        onDelta: (delta) => {
+        onStatus: handleStreamStatus,
+        onDelta: (delta, modelUsed) => {
           onCoreStateChange('speaking');
+          setRetryProgress(null);
+          if (modelUsed) setStreamingModel(modelUsed);
           setStreamingText((prev) => prev + delta);
         },
         onDone: async (done) => {
+          inFlightRef.current = false;
           setIsStreaming(false);
           setStreamingText('');
+          setRetryProgress(null);
           abortRef.current = null;
+          if (done.fallback_used && done.model_used) {
+            setFallbackNotice(
+              `Regenerated via authorised fallback model ${done.model_used}` +
+                (done.fallback_reason ? ` (${done.fallback_reason})` : '.'),
+            );
+          }
           if (done.assistant_message) {
             setConversationDetail((prev) =>
               prev ? { ...prev, messages: [...prev.messages, done.assistant_message!] } : prev,
@@ -379,14 +506,23 @@ export function ChatPage({
           } else {
             onCoreStateChange('standby');
           }
+          onAiStatusChanged?.(null);
           await Promise.all([onConversationsChanged(), onActivityChanged()]);
         },
         onError: async (err) => {
+          inFlightRef.current = false;
           setIsStreaming(false);
           setStreamingText('');
+          setRetryProgress(null);
           abortRef.current = null;
-          setChatError({ message: err.message, setupHint: err.setupHint });
+          setChatError({
+            message: err.message,
+            code: err.code,
+            setupHint: err.setupHint,
+            retryable: err.retryable ?? true,
+          });
           onCoreStateChange('error');
+          onAiStatusChanged?.(null);
           await onActivityChanged();
         },
       },
@@ -705,6 +841,24 @@ export function ChatPage({
               <span className="hidden sm:inline">{temporaryMode ? 'Temporary On' : 'Temporary'}</span>
             </button>
 
+            <label htmlFor="nova-routing-select" className="sr-only">
+              Select routing mode
+            </label>
+            <select
+              id="nova-routing-select"
+              value={routingMode}
+              onChange={(e) => setRoutingMode(e.target.value as RoutingMode)}
+              disabled={isStreaming}
+              title="Model routing mode (Auto, Fast, Balanced, Advanced, Manual)"
+              className="rounded-lg bg-[#070B14] border border-slate-700 text-xs text-[#67E8F9] px-2 py-1.5"
+            >
+              <option value="auto">Auto Route</option>
+              <option value="fast">Fast</option>
+              <option value="balanced">Balanced</option>
+              <option value="advanced">Advanced</option>
+              <option value="manual">Manual</option>
+            </select>
+
             <label htmlFor="nova-model-select" className="sr-only">
               Select Gemini model
             </label>
@@ -713,14 +867,30 @@ export function ChatPage({
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               disabled={isStreaming}
-              className="rounded-lg bg-[#070B14] border border-[#00D9FF]/25 text-xs text-[#E6F1FF] px-2.5 py-1.5 max-w-[190px]"
+              className="rounded-lg bg-[#070B14] border border-[#00D9FF]/25 text-xs text-[#E6F1FF] px-2.5 py-1.5 max-w-[210px]"
             >
               {models.length > 0 ? (
-                models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label} ({m.tier})
-                  </option>
-                ))
+                models.map((m) => {
+                  const statusSuffix =
+                    m.availability_status === 'operational'
+                      ? ' · Live'
+                      : m.availability_status === 'degraded'
+                        ? ' · Degraded'
+                        : m.availability_status === 'rate_limited'
+                          ? ' · Quota Limit'
+                          : m.availability_status === 'unavailable'
+                            ? ' · Unavailable'
+                            : '';
+                  return (
+                    <option
+                      key={m.id}
+                      value={m.id}
+                      disabled={m.availability_status === 'unavailable'}
+                    >
+                      {m.label} ({m.tier}){statusSuffix}
+                    </option>
+                  );
+                })
               ) : (
                 <option value={defaultModel}>{defaultModel}</option>
               )}
@@ -788,6 +958,21 @@ export function ChatPage({
         {memorySavedNotice && (
           <div className="px-4 py-2 bg-[#22C55E]/10 border-b border-[#22C55E]/30 text-xs text-[#86EFAC]">
             {memorySavedNotice}
+          </div>
+        )}
+
+        {/* Fallback Active Notice */}
+        {fallbackNotice && (
+          <div className="px-4 py-2 bg-[#F59E0B]/12 border-b border-[#F59E0B]/35 text-xs text-[#FDE68A] flex items-center justify-between gap-2">
+            <span className="break-words">{fallbackNotice}</span>
+            <button
+              type="button"
+              onClick={() => setFallbackNotice(null)}
+              aria-label="Dismiss fallback notice"
+              className="text-[#FDE68A]/80 hover:text-[#FDE68A] shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
@@ -952,32 +1137,72 @@ export function ChatPage({
               {/* Streaming Assistant Output */}
               {isStreaming && (
                 <article className="flex flex-col items-start">
-                  <div className="max-w-[92%] sm:max-w-[82%] rounded-2xl px-4 py-3 bg-[#0D1525]/95 border border-[#00D9FF]/35 text-[#E6F1FF]">
+                  <div className="max-w-[92%] sm:max-w-[82%] min-w-0 rounded-2xl px-4 py-3 bg-[#0D1525]/95 border border-[#00D9FF]/35 text-[#E6F1FF] break-words">
                     {streamingText ? (
                       <MarkdownContent content={streamingText} />
                     ) : (
                       <div className="flex items-center gap-2 text-xs text-[#67E8F9]">
-                        <span className="w-2 h-2 rounded-full bg-[#00D9FF] animate-pulse" />
-                        NOVA Core is thinking...
+                        <span className="w-2 h-2 rounded-full bg-[#00D9FF] animate-pulse shrink-0" />
+                        <span>
+                          {retryProgress ||
+                            `NOVA Core is generating via ${streamingModel || selectedModel}...`}
+                        </span>
                       </div>
                     )}
                   </div>
                 </article>
               )}
 
-              {/* Error Recovery Banner */}
+              {/* Error Recovery Banner with Retry Response */}
               {chatError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-3.5 text-xs space-y-1.5"
+                  className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-3.5 text-xs space-y-2"
                 >
-                  <div className="font-semibold text-[#FCA5A5] flex items-center gap-1.5">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                    {chatError.message}
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="font-semibold text-[#FCA5A5] flex items-start gap-1.5 min-w-0">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span className="break-words">{chatError.message}</span>
+                    </div>
+                    {chatError.code && (
+                      <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[#070B14]/70 text-[#FCA5A5] shrink-0">
+                        {chatError.code}
+                      </span>
+                    )}
                   </div>
+                  {chatError.partialContent && (
+                    <div className="rounded-lg bg-[#070B14]/80 border border-slate-800 p-2.5 text-[#E6F1FF]/85">
+                      <div className="text-[10px] uppercase tracking-wider text-[#F59E0B] mb-1">
+                        Preserved partial output before stream interruption:
+                      </div>
+                      <p className="whitespace-pre-wrap break-words">{chatError.partialContent}</p>
+                    </div>
+                  )}
                   {chatError.setupHint && (
                     <p className="text-[#E6F1FF]/85 leading-relaxed">{chatError.setupHint}</p>
                   )}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {lastFailedPrompt && chatError.retryable !== false && (
+                      <button
+                        type="button"
+                        onClick={handleRetryFailed}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00D9FF] hover:bg-[#38BDF8] text-[#070B14] font-semibold text-xs cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Retry Response
+                      </button>
+                    )}
+                    {!lastFailedPrompt && hasAssistantReply && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRegenerate()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00D9FF] hover:bg-[#38BDF8] text-[#070B14] font-semibold text-xs cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Retry Response
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
