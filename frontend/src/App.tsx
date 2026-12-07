@@ -35,6 +35,9 @@ import { SystemMonitorPage } from './pages/SystemMonitorPage';
 import { MyDayPage } from './pages/MyDayPage';
 import { TasksPage } from './pages/TasksPage';
 import { OfficePage } from './pages/OfficePage';
+import { DocumentsPage } from './pages/DocumentsPage';
+import { CybersecurityPage } from './pages/CybersecurityPage';
+import { LearningPage, LifestylePage, ResearchPage } from './pages/IntelligenceModulesPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { SecurityPage } from './pages/SecurityPage';
@@ -565,6 +568,11 @@ function NovaAppContent() {
           {activeModule === 'tasks-reminders' && <TasksPage timezone={preferences.timezone} />}
           {activeModule === 'calendar' && <OfficePage mode="calendar" />}
           {activeModule === 'email' && <OfficePage mode="email" />}
+          {activeModule === 'documents' && <DocumentsPage />}
+          {activeModule === 'research' && <ResearchPage onAskNova={handleQuickPrompt} />}
+          {activeModule === 'cybersecurity' && <CybersecurityPage />}
+          {activeModule === 'learning' && <LearningPage />}
+          {activeModule === 'lifestyle' && <LifestylePage />}
 
           {activeModule === 'system-monitor' && (
             <SystemMonitorPage onActivityChanged={refreshActivity} />

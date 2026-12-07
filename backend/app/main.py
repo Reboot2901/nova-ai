@@ -11,6 +11,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.agents.orchestrator import AgentOrchestrator
+from app.agents.specialists import ScholarLifeStore
+from app.api.agents_routes import router as agents_router
 from app.api.personal_office_routes import router as personal_office_router
 from app.api.routes import router as api_v1_router
 from app.api.system_routes import router as system_router
@@ -22,6 +25,7 @@ from app.security.middleware import (
     SecurityHeadersMiddleware,
     SlidingWindowRateLimitMiddleware,
 )
+from app.services.docs_rag import DocsRAGStore
 from app.services.gemini_service import GeminiService
 from app.services.memory_service import MemoryService
 from app.services.personal_store import PersonalOfficeStore
@@ -55,6 +59,14 @@ def create_app(
     )
     resolved_companion = companion or SystemCompanionService(resolved_settings)
     resolved_personal = PersonalOfficeStore(resolved_settings.resolved_sqlite_path)
+    resolved_docs = DocsRAGStore(resolved_settings.resolved_sqlite_path)
+    resolved_scholar_life = ScholarLifeStore(resolved_settings.resolved_sqlite_path)
+    resolved_orchestrator = AgentOrchestrator(
+        db_path=resolved_settings.resolved_sqlite_path,
+        gemini=resolved_gemini,
+        docs=resolved_docs,
+        personal=resolved_personal,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -97,6 +109,9 @@ def create_app(
     app.state.memory = resolved_memory
     app.state.companion = resolved_companion
     app.state.personal = resolved_personal
+    app.state.docs = resolved_docs
+    app.state.scholar_life = resolved_scholar_life
+    app.state.orchestrator = resolved_orchestrator
     app.state.started_at = time.monotonic()
 
     # Security middlewares (order matters: CORS wraps responses cleanly)
@@ -162,6 +177,7 @@ def create_app(
     app.include_router(api_v1_router)
     app.include_router(system_router)
     app.include_router(personal_office_router)
+    app.include_router(agents_router)
     return app
 
 

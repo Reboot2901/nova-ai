@@ -40,7 +40,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
             "Defensive security log triage, MITRE ATT&CK mapping, compliance gap reviews, "
             "risk registers, and audit checklists."
         ),
-        status="planned",
+        status="active",
         phase=6,
         permission_tier="read_only",
         allowed_tools=["log_parser", "mitre_lookup", "policy_mapper"],
@@ -67,7 +67,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
             "Configured web research, multi-source synthesis, source quality evaluation, "
             "and citation tracking."
         ),
-        status="planned",
+        status="active",
         phase=6,
         permission_tier="read_only",
         allowed_tools=["web_search", "source_fetch", "citation_formatter"],
@@ -97,7 +97,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
             "Structured learning paths (CEH, Security+, GRC, Python, AI), quizzes, "
             "flashcards, and spaced repetition."
         ),
-        status="planned",
+        status="active",
         phase=6,
         permission_tier="standard",
         allowed_tools=["study_plan", "quiz_generator", "flashcard_store"],
@@ -127,7 +127,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
             "Tracks habits, routines, meal plans, workout schedules, and reflections "
             "without offering medical diagnoses."
         ),
-        status="planned",
+        status="active",
         phase=6,
         permission_tier="standard",
         allowed_tools=["habit_tracker", "routine_planner"],
@@ -142,7 +142,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
             "Code explanation, reviews, error-log diagnostics, test generation, and "
             "architecture guidance without auto-executing untrusted code."
         ),
-        status="planned",
+        status="active",
         phase=6,
         permission_tier="standard",
         allowed_tools=["code_review", "log_diagnose", "test_scaffold"],
@@ -157,7 +157,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
             "Extracts text, tables, and grounded citations from PDF, DOCX, XLSX, CSV, "
             "and TXT files via chunking and vector retrieval."
         ),
-        status="planned",
+        status="active",
         phase=6,
         permission_tier="read_only",
         allowed_tools=["document_extract", "semantic_chunk", "vector_retrieve"],

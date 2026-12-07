@@ -2,7 +2,7 @@
 
 **Project:** NOVA — Neural Optimised Virtual Assistant  
 **Tagline:** Your world. Intelligently connected.  
-**Current Active Phase:** Phase 3 — Firebase and NOVA Memory (Completed & Verified; ready for Phase 4 upon approval)  
+**Current Active Phase:** Phase 6 — Multi-Agent Intelligence (Completed & Verified; proceeding to Phase 7)  
 **Last Updated:** 2026-12-07  
 
 ---
@@ -14,11 +14,8 @@
 - [x] **Phase 3 — Firebase and NOVA Memory** (100% — Completed & Verified)
 - [x] **Phase 4 — NOVA System** (100% — Completed & Verified)
 - [x] **Phase 5 — NOVA Personal and Office** (100% — Completed & Verified)
-- [ ] **Phase 6 — Multi-Agent Intelligence** (In Progress)
-- [ ] **Phase 4 — NOVA System** (Planned)
-- [ ] **Phase 5 — NOVA Personal and Office** (Planned)
-- [ ] **Phase 6 — Multi-Agent Intelligence** (Planned)
-- [ ] **Phase 7 — NOVA Auto** (Planned)
+- [x] **Phase 6 — Multi-Agent Intelligence** (100% — Completed & Verified)
+- [ ] **Phase 7 — NOVA Auto** (Next)
 - [ ] **Phase 8 — Advanced Features, Security and Deployment** (Planned)
 
 ---
@@ -221,7 +218,56 @@ Implement server-side Firebase Authentication with authorised allowlist enforcem
 ### Completion Percentage
 **100%** (Phase 3 Firebase & NOVA Memory complete)
 
-### Next Steps — Phase 4 (NOVA System)
-1. Build the lightweight loopback-only Windows 11 desktop companion service (`desktop-companion/`) with authenticated shared token and real `psutil` hardware telemetry (CPU, RAM, disk, battery, network, uptime, processes, OS info — never fabricated).
-2. Implement strict allowlisted Windows application launching (VS Code, Calculator, Notepad, File Explorer, Browser, Windows Settings, Spotify) and sandboxed file intelligence (approved roots only, path-traversal blocking, duplicate detection, confirmation before destructive operations).
-3. Wire `NOVA System` backend proxy endpoints and build the live **System Monitor** dashboard with real-time Recharts charts and companion disconnect control.
+---
+
+## Phase 4 — NOVA System (Windows 11 Desktop Companion)
+
+### Implemented Features
+- [x] Loopback-only (`127.0.0.1:8765`) Windows Desktop Companion (`desktop-companion/server.py`) with shared secret header authentication (`X-NOVA-Companion-Token`), zero unrestricted shell endpoints
+- [x] Real `psutil==7.2.2` hardware telemetry (`monitoring/telemetry.py`: CPU, RAM, disk, battery, network bytes, uptime, running processes, OS metadata — never fabricated)
+- [x] Strict allowlisted application launcher (`tools/app_launcher.py`: VS Code, Calculator, Notepad, File Explorer, Browser, Settings, Spotify)
+- [x] Sandboxed file intelligence (`tools/file_intel.py`: approved roots only, path-traversal blocking, duplicate file SHA-256 detection) and automated system diagnostics (`tools/diagnostics.py`)
+- [x] Backend proxy service (`backend/app/services/system_companion.py`, `backend/app/api/system_routes.py`), activated `nova_system` agent, and live **System Monitor** (`SystemMonitorPage.tsx`) with Recharts CPU/RAM telemetry and one-click Disconnect toggle
+
+### Test Results (Phase 4)
+- Companion Pytest (`desktop-companion/tests/test_companion.py`): **4/4 passed** (auth enforcement, real psutil telemetry, allowlist blocking, sandbox path-traversal protection)
+- Backend Pytest, Ruff, Frontend Vitest, ESLint, Vite build: **All passed**
+
+---
+
+## Phase 5 — NOVA Personal and Office
+
+### Implemented Features
+- [x] Persistent SQLite `PersonalOfficeStore` (`backend/app/services/personal_store.py`): tasks with natural-language parser, subtasks, priorities, due dates, overdue detection, recurrence, timezone-aware reminders, daily reflections, and approval-gated proposals
+- [x] Honest Google Workspace OAuth integration layer (`backend/app/integrations/google_workspace.py`): least-privilege scope declarations, real OAuth consent URL builder when configured, honest `Unconfigured` / `Revoked` status when absent, and `<untrusted_email>` prompt-injection isolation
+- [x] Backend routes (`backend/app/api/personal_office_routes.py`), activated `nova_personal` & `nova_office` agents, and frontend **My Day** (`MyDayPage.tsx`), **Tasks & Reminders** (`TasksPage.tsx`), and **Calendar / Email** (`OfficePage.tsx`)
+
+### Test Results (Phase 5)
+- Backend Pytest (`tests/test_phase5_personal_office.py` + regression): **21/21 passed**
+- Ruff, Frontend Vitest (5/5), ESLint, Vite build: **All passed**
+
+---
+
+## Phase 6 — Multi-Agent Intelligence
+
+### Implemented Features
+- [x] Compiled LangGraph `StateGraph` Multi-Agent Orchestrator (`backend/app/agents/orchestrator.py`): classify -> plan -> enforce least-privilege permissions -> bounded specialist execution -> synthesize, persisted in SQLite `agent_runs`
+- [x] **NOVA Docs Secure RAG** (`backend/app/services/docs_rag.py`): PDF (`pypdf`), DOCX (`python-docx`), XLSX (`openpyxl`), CSV, TXT, and Markdown extraction with page/section references, chunking, prompt-injection detection & untrusted isolation, confidentiality consent flag, and source-attributed semantic retrieval
+- [x] **NOVA Guard** (`backend/app/agents/specialists.py`): Defensive SOC log triage with MITRE ATT&CK technique mapping (`T1110`, `T1078`, `T1059`, `T1046`) and preliminary ISO 27001 / SOC 2 / CREST GRC control gap mapper
+- [x] **NOVA Scholar** (6 structured certification/study tracks + persistent spaced-repetition flashcards), **NOVA Life** (non-medical habit & streak tracker), **NOVA Research** (honest search provider status separating retrieved evidence from AI reasoning — zero fabricated citations), and **NOVA Dev** (activated in registry)
+- [x] Phase 6 API routes (`backend/app/api/agents_routes.py`) and full interactive frontend modules (`DocumentsPage.tsx`, `CybersecurityPage.tsx`, `IntelligenceModulesPage.tsx`, and live LangGraph Multi-Agent Runner in `AgentsPage.tsx`)
+
+### Dependencies Added
+- **Backend:** `langgraph==1.2.25`, `pypdf==7.3.0`, `python-docx==1.2.0`, `openpyxl==3.1.5`
+
+### Test Results (Phase 6)
+| Suite | Status | Notes |
+| --- | --- | --- |
+| Backend Pytest (Phases 1–6) | **Passed** | 23/23 passed (including LangGraph orchestration, NOVA Docs PDF/TXT RAG + injection flagging, NOVA Guard SOC/GRC, Scholar flashcards, Life habits, Research honest unconfigured status) |
+| Backend Ruff Lint | **Passed** | 0 errors |
+| Frontend Vitest (Phases 1–6) | **Passed** | 5/5 passed |
+| Frontend ESLint & TypeScript + Vite Build | **Passed** | 0 errors, 0 warnings |
+| Live External Web Search (Tavily / Brave) | **Not Tested** | Requires external `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY`; honestly reported as `Unconfigured` |
+
+### Completion Percentage
+**100%** (Phase 6 Multi-Agent Intelligence complete)

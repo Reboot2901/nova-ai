@@ -264,6 +264,167 @@ export const novaApi = {
     requestJson('/api/v1/office/email/draft', { method: 'POST', body: JSON.stringify(payload) }),
   decideOfficeProposal: (id: string, decision: 'approved' | 'rejected') =>
     requestJson(`/api/v1/office/proposals/${id}/decision?decision=${decision}`, { method: 'POST' }),
+  // Phase 6 — Multi-Agent Orchestrator, Docs RAG, Guard, Research, Scholar, Life
+  runMultiAgent: (prompt: string, documentId?: string, maxSteps = 6) =>
+    requestJson<{
+      id: string;
+      prompt: string;
+      assigned_agents: string[];
+      tools_invoked: string[];
+      status: string;
+      elapsed_ms: number;
+      result_summary: string;
+      steps_taken: number;
+    }>('/api/v1/agents/run', {
+      method: 'POST',
+      body: JSON.stringify({ prompt, document_id: documentId ?? null, max_steps: maxSteps }),
+    }),
+  listAgentRuns: (limit = 25) =>
+    requestJson<{
+      total: number;
+      items: Array<{
+        id: string;
+        prompt: string;
+        assigned_agents: string[];
+        tools_invoked: string[];
+        status: string;
+        elapsed_ms: number;
+        result_summary: string;
+      }>;
+    }>(`/api/v1/agents/runs?limit=${limit}`),
+  toggleAgent: (agentId: string, enabled: boolean) =>
+    requestJson<{ agent_id: string; enabled: boolean }>(`/api/v1/agents/${agentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+  listDocuments: () =>
+    requestJson<{
+      total: number;
+      items: Array<{
+        id: string;
+        filename: string;
+        ext: string;
+        size_bytes: number;
+        chunk_count: number;
+        injection_flagged: boolean;
+        external_ai_consented: boolean;
+        summary: string;
+        created_at: string;
+      }>;
+    }>('/api/v1/documents'),
+  uploadDocument: (file: File, externalAiConsented: boolean) => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('external_ai_consented', String(externalAiConsented));
+    return requestJson('/api/v1/documents/upload', { method: 'POST', body: form });
+  },
+  deleteDocument: (docId: string) =>
+    requestJson<{ deleted: boolean; document_id: string }>(`/api/v1/documents/${docId}`, {
+      method: 'DELETE',
+    }),
+  queryDocuments: (question: string, documentId?: string) =>
+    requestJson<{
+      question: string;
+      match_count: number;
+      citations: Array<{
+        chunk_id: string;
+        filename: string;
+        section_ref: string;
+        content: string;
+        score: number;
+        injection_flagged: boolean;
+      }>;
+      note: string;
+    }>('/api/v1/documents/query', {
+      method: 'POST',
+      body: JSON.stringify({ question, document_id: documentId ?? null }),
+    }),
+  analyzeSecurityLogs: (logs: string) =>
+    requestJson<{
+      lines_analyzed: number;
+      finding_count: number;
+      findings: Array<{
+        line: number;
+        severity: string;
+        title: string;
+        mitre_id: string;
+        mitre_name: string;
+        remediation: string;
+      }>;
+      extracted_ip_indicators: string[];
+      scope_notice: string;
+    }>('/api/v1/guard/analyze-logs', {
+      method: 'POST',
+      body: JSON.stringify({ logs }),
+    }),
+  reviewGrcPolicy: (policyText: string, framework: string) =>
+    requestJson<{
+      framework: string;
+      addressed_count: number;
+      gap_count: number;
+      mappings: Array<{
+        control_id: string;
+        title: string;
+        status: string;
+        evidence_required: string;
+      }>;
+      disclaimer: string;
+    }>('/api/v1/guard/grc-review', {
+      method: 'POST',
+      body: JSON.stringify({ policy_text: policyText, framework }),
+    }),
+  runResearch: (topic: string) =>
+    requestJson<{
+      topic: string;
+      provider_status: { external_search_configured: boolean; provider: string; note: string };
+      retrieved_sources: unknown[];
+      evidence_separation: { retrieved_evidence: string; analysis_guidance: string };
+    }>('/api/v1/research/query', {
+      method: 'POST',
+      body: JSON.stringify({ topic }),
+    }),
+  getScholarTracks: () =>
+    requestJson<{
+      tracks: Array<{ id: string; name: string; modules: string[] }>;
+      flashcards: Array<{
+        id: string;
+        track_id: string;
+        front: string;
+        back: string;
+        mastery_level: number;
+        review_count: number;
+      }>;
+    }>('/api/v1/scholar/tracks'),
+  createFlashcard: (payload: { track_id: string; front: string; back: string }) =>
+    requestJson('/api/v1/scholar/flashcards', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reviewFlashcard: (cardId: string, remembered: boolean) =>
+    requestJson(`/api/v1/scholar/flashcards/${cardId}?remembered=${remembered}`, {
+      method: 'PATCH',
+    }),
+  listHabits: () =>
+    requestJson<{
+      items: Array<{
+        id: string;
+        name: string;
+        category: string;
+        frequency: string;
+        streak: number;
+        last_completed_date: string | null;
+      }>;
+      disclaimer: string;
+    }>('/api/v1/life/habits'),
+  createHabit: (payload: { name: string; category: string; frequency: string }) =>
+    requestJson('/api/v1/life/habits', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  checkInHabit: (habitId: string) =>
+    requestJson(`/api/v1/life/habits/${habitId}/check-in`, { method: 'POST' }),
+  deleteHabit: (habitId: string) =>
+    requestJson(`/api/v1/life/habits/${habitId}`, { method: 'DELETE' }),
   deleteMessage: (conversationId: string, messageId: string) =>
     requestJson<{ deleted: boolean; conversation_id: string; message_id: string }>(
       `/api/v1/conversations/${conversationId}/messages/${messageId}`,

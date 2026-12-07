@@ -2,6 +2,27 @@
 
 All notable changes to **NOVA AI** are documented in this file.
 
+## [1.0.0-phase6] — 2026-12-07
+
+### Added — Phase 6: Multi-Agent Intelligence
+- Compiled LangGraph `StateGraph` Multi-Agent Orchestrator (`backend/app/agents/orchestrator.py`) with bounded execution, least-privilege permission checks, and audited `agent_runs` persistence.
+- **NOVA Docs Secure RAG** (`backend/app/services/docs_rag.py`) supporting PDF, DOCX, XLSX, CSV, TXT, and Markdown with page/section citations, prompt-injection detection, and confidentiality consent gating.
+- **NOVA Guard** defensive SOC log analyzer with MITRE ATT&CK mapping and preliminary ISO 27001 / SOC 2 / CREST GRC control gap mapper.
+- **NOVA Scholar** certification tracks & spaced-repetition flashcards, **NOVA Life** habit & streak tracker, **NOVA Research** honest evidence-separation engine, and interactive frontend pages (`DocumentsPage`, `CybersecurityPage`, `IntelligenceModulesPage`, and live LangGraph runner in `AgentsPage`).
+
+## [1.0.0-phase5] — 2026-12-07
+
+### Added — Phase 5: NOVA Personal & Office
+- Persistent task manager (natural-language parser, subtasks, priorities, overdue tracking, recurrence), timezone-aware reminders, daily reflections, and approval-gated calendar/email proposals (`backend/app/services/personal_store.py`).
+- Honest least-privilege Google Workspace OAuth integration layer with `<untrusted_email>` prompt-injection isolation (`backend/app/integrations/google_workspace.py`).
+- Frontend **My Day**, **Tasks & Reminders**, and **Calendar / Email** workspaces (`MyDayPage`, `TasksPage`, `OfficePage`).
+
+## [1.0.0-phase4] — 2026-12-07
+
+### Added — Phase 4: NOVA System
+- Standalone loopback-only Windows Desktop Companion (`desktop-companion/`) with shared-token auth, real `psutil` hardware telemetry, allowlisted application launching, sandboxed file search/duplicate detection, and diagnostics.
+- Backend proxy endpoints (`backend/app/api/system_routes.py`) and live **System Monitor** (`SystemMonitorPage.tsx`) with Recharts CPU/RAM charts and instant disconnect toggle.
+
 ## [1.0.0-phase3] — 2026-12-07
 
 ### Added — Phase 3: Firebase & NOVA Memory

@@ -1,6 +1,8 @@
-import { useState } from 'react';
-import { Bot, Clock, Layers, Lock } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Bot, Clock, Layers, Lock, Play } from 'lucide-react';
 import type { AgentsResponse } from '../types/nova';
+import { novaApi } from '../services/api';
+import { MarkdownContent } from '../components/chat/MarkdownContent';
 
 interface AgentsPageProps {
   agentsData: AgentsResponse | null;
@@ -15,6 +17,50 @@ const TIER_STYLES = {
 
 export function AgentsPage({ agentsData }: AgentsPageProps) {
   const [filter, setFilter] = useState<'all' | 'active' | 'planned'>('all');
+  const [prompt, setPrompt] = useState('');
+  const [running, setRunning] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [runs, setRuns] = useState<
+    Array<{
+      id: string;
+      prompt: string;
+      assigned_agents: string[];
+      tools_invoked: string[];
+      status: string;
+      elapsed_ms: number;
+      result_summary: string;
+    }>
+  >([]);
+
+  const loadRuns = useCallback(async () => {
+    try {
+      const res = await novaApi.listAgentRuns();
+      setRuns(res.items);
+    } catch {
+      // Offline graceful
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRuns();
+  }, [loadRuns]);
+
+  const handleRunOrchestrator = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!prompt.trim() || running) return;
+    setRunning(true);
+    setRunError(null);
+    try {
+      await novaApi.runMultiAgent(prompt.trim());
+      setPrompt('');
+      await loadRuns();
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : 'Multi-agent workflow execution failed.');
+    } finally {
+      setRunning(false);
+    }
+  };
+
   const agents = agentsData?.agents ?? [];
   const filtered = agents.filter((a) => (filter === 'all' ? true : a.status === filter));
 
@@ -28,7 +74,7 @@ export function AgentsPage({ agentsData }: AgentsPageProps) {
           </h1>
           <p className="text-xs sm:text-sm text-[#94A3B8] mt-1">
             {agentsData
-              ? `${agentsData.active_count} active in Phase 1 · ${agentsData.total_count - agentsData.active_count} scheduled for Phases 4–8 with strict tool isolation.`
+              ? `${agentsData.active_count} of ${agentsData.total_count} agents active with strict tool isolation and audited LangGraph orchestration.`
               : 'Unable to load agent registry while backend is offline.'}
           </p>
         </div>
@@ -50,6 +96,57 @@ export function AgentsPage({ agentsData }: AgentsPageProps) {
           ))}
         </div>
       </div>
+
+      {/* Live LangGraph Multi-Agent Orchestrator Runner */}
+      <section className="nova-glass rounded-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[#67E8F9] uppercase tracking-wider">
+            NOVA Core LangGraph Multi-Agent Runner
+          </h2>
+          <span className="text-[11px] font-mono text-[#94A3B8]">Bounded execution · Audited</span>
+        </div>
+        <form onSubmit={handleRunOrchestrator} className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="text"
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            placeholder='e.g., "Analyse my security report for ISO 27001 gaps and prepare an email draft"'
+            className="flex-1 rounded-xl bg-[#070B14] border border-slate-700 px-3.5 py-2 text-xs sm:text-sm text-[#E6F1FF]"
+          />
+          <button
+            type="submit"
+            disabled={!prompt.trim() || running}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#00D9FF] text-[#070B14] font-semibold text-xs cursor-pointer disabled:opacity-45 shrink-0"
+          >
+            <Play className="w-3.5 h-3.5" />
+            {running ? 'Coordinating...' : 'Run Multi-Agent'}
+          </button>
+        </form>
+
+        {runError && (
+          <div role="alert" className="rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/40 p-3 text-xs text-[#FCA5A5]">
+            {runError}
+          </div>
+        )}
+
+        {runs.length > 0 && (
+          <div className="space-y-2.5">
+            {runs.slice(0, 4).map((r) => (
+              <div key={r.id} className="rounded-xl bg-[#070B14]/80 border border-slate-800 p-3.5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono text-[#67E8F9]">
+                    Agents: {r.assigned_agents.join(' → ')}
+                  </span>
+                  <span className="text-[#94A3B8]">
+                    {r.status} · {r.elapsed_ms} ms
+                  </span>
+                </div>
+                <MarkdownContent content={r.result_summary} />
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {filtered.map((agent) => (
