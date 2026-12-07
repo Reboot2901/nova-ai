@@ -172,7 +172,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
             "Persistent job scheduling, proactive briefings, conditional workflows, "
             "approval checkpoints, and emergency stop enforcement."
         ),
-        status="planned",
+        status="active",
         phase=7,
         permission_tier="sensitive",
         allowed_tools=["workflow_schedule", "approval_request", "notification_dispatch"],

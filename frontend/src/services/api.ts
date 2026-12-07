@@ -425,6 +425,117 @@ export const novaApi = {
     requestJson(`/api/v1/life/habits/${habitId}/check-in`, { method: 'POST' }),
   deleteHabit: (habitId: string) =>
     requestJson(`/api/v1/life/habits/${habitId}`, { method: 'DELETE' }),
+  // Phase 7 — NOVA Auto, Approval Centre & Global Emergency Stop
+  listWorkflowTemplates: () =>
+    requestJson<{
+      items: Array<{
+        id: string;
+        name: string;
+        description: string;
+        trigger_type: 'manual' | 'interval' | 'daily_time' | 'event';
+        schedule_value: string;
+        prompt_template: string;
+        assigned_agents: string[];
+        approved_tools: string[];
+        required_permissions: string[];
+        approval_required: boolean;
+        quiet_hours_start: string;
+        quiet_hours_end: string;
+      }>;
+    }>('/api/v1/workflows/templates'),
+  listWorkflows: () =>
+    requestJson<{
+      total: number;
+      items: Array<{
+        id: string;
+        name: string;
+        description: string;
+        trigger_type: 'manual' | 'interval' | 'daily_time' | 'event';
+        schedule_value: string;
+        prompt_template: string;
+        assigned_agents: string[];
+        approved_tools: string[];
+        approval_required: boolean;
+        quiet_hours_start: string | null;
+        quiet_hours_end: string | null;
+        timezone: string;
+        status: 'active' | 'paused';
+        last_run_at: string | null;
+        next_run_at: string | null;
+      }>;
+    }>('/api/v1/workflows'),
+  createWorkflow: (payload: Record<string, unknown>) =>
+    requestJson('/api/v1/workflows', { method: 'POST', body: JSON.stringify(payload) }),
+  updateWorkflowStatus: (workflowId: string, status: 'active' | 'paused') =>
+    requestJson(`/api/v1/workflows/${workflowId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  deleteWorkflow: (workflowId: string) =>
+    requestJson(`/api/v1/workflows/${workflowId}`, { method: 'DELETE' }),
+  runWorkflowNow: (workflowId: string, respectQuietHours = false) =>
+    requestJson(`/api/v1/workflows/${workflowId}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ respect_quiet_hours: respectQuietHours }),
+    }),
+  listWorkflowRuns: (limit = 25) =>
+    requestJson<{
+      total: number;
+      items: Array<{
+        id: string;
+        workflow_id: string;
+        workflow_name: string | null;
+        trigger_source: string;
+        status: string;
+        result_summary: string;
+        error_message: string;
+        started_at: string;
+      }>;
+    }>(`/api/v1/workflows/runs?limit=${limit}`),
+  listApprovals: () =>
+    requestJson<{
+      total: number;
+      pending_count: number;
+      items: Array<{
+        id: string;
+        risk_tier: 'read_only' | 'low_impact' | 'sensitive';
+        action: string;
+        target: string;
+        arguments: Record<string, unknown>;
+        args_hash: string;
+        expected_impact: string;
+        agent_id: string;
+        status: string;
+        expires_at: string;
+        decided_by: string | null;
+        decided_at: string | null;
+        created_at: string;
+      }>;
+    }>('/api/v1/approvals'),
+  decideApproval: (payload: {
+    approval_id: string;
+    decision: 'approved' | 'rejected';
+    expected_args_hash?: string;
+  }) =>
+    requestJson('/api/v1/approvals/decision', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getEmergencyStop: () =>
+    requestJson<{
+      active: boolean;
+      reason: string;
+      triggered_by: string;
+      triggered_at: string | null;
+      cancelled_runs: number;
+    }>('/api/v1/emergency-stop'),
+  activateEmergencyStop: (reason: string) =>
+    requestJson('/api/v1/emergency-stop', {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  resumeEmergencyStop: () =>
+    requestJson('/api/v1/emergency-stop/resume', { method: 'POST' }),
   deleteMessage: (conversationId: string, messageId: string) =>
     requestJson<{ deleted: boolean; conversation_id: string; message_id: string }>(
       `/api/v1/conversations/${conversationId}/messages/${messageId}`,

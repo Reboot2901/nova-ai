@@ -2,7 +2,7 @@
 
 **Project:** NOVA — Neural Optimised Virtual Assistant  
 **Tagline:** Your world. Intelligently connected.  
-**Current Active Phase:** Phase 6 — Multi-Agent Intelligence (Completed & Verified; proceeding to Phase 7)  
+**Current Active Phase:** Phase 7 — NOVA Auto, Approval Centre & Global Emergency Stop (Completed & Verified; proceeding to Phase 8)  
 **Last Updated:** 2026-12-07  
 
 ---
@@ -15,8 +15,8 @@
 - [x] **Phase 4 — NOVA System** (100% — Completed & Verified)
 - [x] **Phase 5 — NOVA Personal and Office** (100% — Completed & Verified)
 - [x] **Phase 6 — Multi-Agent Intelligence** (100% — Completed & Verified)
-- [ ] **Phase 7 — NOVA Auto** (Next)
-- [ ] **Phase 8 — Advanced Features, Security and Deployment** (Planned)
+- [x] **Phase 7 — NOVA Auto** (100% — Completed & Verified)
+- [ ] **Phase 8 — Advanced Features, Security and Deployment** (Next)
 
 ---
 
@@ -271,3 +271,25 @@ Implement server-side Firebase Authentication with authorised allowlist enforcem
 
 ### Completion Percentage
 **100%** (Phase 6 Multi-Agent Intelligence complete)
+
+---
+
+## Phase 7 — NOVA Auto, Approval Centre & Global Emergency Stop
+
+### Implemented Features
+- [x] Persistent SQLite `AutoApprovalEngine` (`backend/app/services/auto_engine.py`) with `workflows`, `workflow_runs`, `approvals`, and `system_control` tables plus background asyncio scheduler loop in FastAPI `lifespan`
+- [x] Duplicate-execution locking (`409 WORKFLOW_ALREADY_RUNNING`), timezone-aware quiet-hours enforcement (`skipped_quiet_hours`), and one-click proactive workflow templates
+- [x] Human-in-the-loop **Approval Centre** with canonical SHA-256 exact-argument binding (`409 APPROVAL_ARGUMENT_MISMATCH`), zero agent self-approval (`403 AGENT_SELF_APPROVAL_BLOCKED`), single-use replay prevention (`409 APPROVAL_REPLAY_BLOCKED`), and expiry enforcement (`410 APPROVAL_EXPIRED`)
+- [x] Persisted **Global Emergency Stop** (`POST /api/v1/emergency-stop` & `/resume`) cancelling active runs, pausing workflows, blocking multi-agent / workflow / app launch execution with `423 EMERGENCY_STOP_ACTIVE`, and requiring explicit manual resumption
+- [x] Activated `nova_auto` agent (`11/12` agents active), built `AutomationsPage.tsx` and `ApprovalCentrePage.tsx`, wired persistent top-bar **Emergency Stop** control and `NovaCore` `awaiting_approval` / `error` state binding in `App.tsx`
+
+### Test Results (Phase 7)
+| Suite | Status | Notes |
+| --- | --- | --- |
+| Backend Pytest (Phases 1–7) | **Passed** | 26/26 passed (quiet hours, duplicate-run lock, exact SHA-256 arg binding, agent self-approval block, replay block, expiry, Emergency Stop 423 + manual resume) |
+| Backend Ruff Lint | **Passed** | 0 errors |
+| Frontend Vitest (Phases 1–7) | **Passed** | 5/5 passed |
+| Frontend ESLint & TypeScript + Vite Build | **Passed** | 0 errors, 0 warnings |
+
+### Completion Percentage
+**100%** (Phase 7 NOVA Auto & Approval Centre complete)

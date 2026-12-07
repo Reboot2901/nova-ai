@@ -173,13 +173,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: 'Auto',
     group: 'Governance',
     phase: 7,
-    activeInPhase1: false,
+    activeInPhase1: true,
     description: 'NOVA Auto persistent scheduler, conditional workflows, proactive briefings, and quiet hours.',
-    plannedHighlights: [
-      'Persistent job scheduling with duplicate-execution guards and retry caps',
-      'Form-based workflow builder with explicit approval checkpoints',
-      'Quiet hours, timezone awareness, and global emergency stop enforcement',
-    ],
+    plannedHighlights: [],
     suggestedPrompt: 'Design a safe weekday morning briefing workflow with approval gates.',
   },
   {
@@ -199,13 +195,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: 'Approvals',
     group: 'Governance',
     phase: 7,
-    activeInPhase1: false,
+    activeInPhase1: true,
     description: 'Human-in-the-loop risk classification gate for sensitive actions and global emergency stop.',
-    plannedHighlights: [
-      'Exact-argument approval binding with expiration timestamps',
-      'Agents can never self-approve sensitive actions',
-      'Global Emergency Stop cancelling active runs and blocking new tool calls',
-    ],
+    plannedHighlights: [],
     suggestedPrompt: 'How should actions be classified across read-only, low-impact, and sensitive tiers?',
   },
   {

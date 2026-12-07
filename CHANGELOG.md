@@ -2,6 +2,14 @@
 
 All notable changes to **NOVA AI** are documented in this file.
 
+## [1.0.0-phase7] — 2026-12-07
+
+### Added — Phase 7: NOVA Auto, Approval Centre & Global Emergency Stop
+- Persistent workflow engine and background scheduler (`backend/app/services/auto_engine.py`, `backend/app/api/auto_routes.py`) supporting `manual`, `interval`, `daily_time`, and `event` triggers, duplicate-execution guards, timezone-aware quiet hours, and proactive templates.
+- Human-in-the-loop **Approval Centre** enforcing SHA-256 exact-argument binding, single-use replay blocking, expiry checks, and zero agent self-approval.
+- Persisted **Global Emergency Stop** (`423 EMERGENCY_STOP_ACTIVE`) cancelling active runs, pausing workflows, blocking new agent/workflow/app executions, and requiring manual resumption.
+- Frontend **Automations** (`AutomationsPage.tsx`), **Approval Centre** (`ApprovalCentrePage.tsx`), persistent top-bar **Emergency Stop** button, and live `NovaCore` `awaiting_approval`/`error` state integration.
+
 ## [1.0.0-phase6] — 2026-12-07
 
 ### Added — Phase 6: Multi-Agent Intelligence

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -14,6 +15,7 @@ from fastapi.responses import JSONResponse
 from app.agents.orchestrator import AgentOrchestrator
 from app.agents.specialists import ScholarLifeStore
 from app.api.agents_routes import router as agents_router
+from app.api.auto_routes import router as auto_router
 from app.api.personal_office_routes import router as personal_office_router
 from app.api.routes import router as api_v1_router
 from app.api.system_routes import router as system_router
@@ -25,6 +27,7 @@ from app.security.middleware import (
     SecurityHeadersMiddleware,
     SlidingWindowRateLimitMiddleware,
 )
+from app.services.auto_engine import AutoApprovalEngine
 from app.services.docs_rag import DocsRAGStore
 from app.services.gemini_service import GeminiService
 from app.services.memory_service import MemoryService
@@ -67,6 +70,10 @@ def create_app(
         docs=resolved_docs,
         personal=resolved_personal,
     )
+    resolved_auto_engine = AutoApprovalEngine(
+        db_path=resolved_settings.resolved_sqlite_path,
+        orchestrator=resolved_orchestrator,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -87,8 +94,26 @@ def create_app(
             status="info",
             metadata={"version": resolved_settings.nova_version},
         )
-        yield
-        logger.info("Shutting down %s backend", resolved_settings.nova_app_name)
+        scheduler_task: asyncio.Task[None] | None = None
+        if resolved_settings.nova_env != "test":
+
+            async def _scheduler_loop() -> None:
+                while True:
+                    await asyncio.sleep(30)
+                    try:
+                        await asyncio.to_thread(resolved_auto_engine.tick_due_workflows)
+                    except Exception:
+                        logger.exception("NOVA Auto scheduler tick failed")
+
+            scheduler_task = asyncio.create_task(_scheduler_loop())
+        try:
+            yield
+        finally:
+            if scheduler_task:
+                scheduler_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await scheduler_task
+            logger.info("Shutting down %s backend", resolved_settings.nova_app_name)
 
     app = FastAPI(
         title="NOVA AI — Neural Optimised Virtual Assistant API",
@@ -112,6 +137,7 @@ def create_app(
     app.state.docs = resolved_docs
     app.state.scholar_life = resolved_scholar_life
     app.state.orchestrator = resolved_orchestrator
+    app.state.auto_engine = resolved_auto_engine
     app.state.started_at = time.monotonic()
 
     # Security middlewares (order matters: CORS wraps responses cleanly)
@@ -178,6 +204,7 @@ def create_app(
     app.include_router(system_router)
     app.include_router(personal_office_router)
     app.include_router(agents_router)
+    app.include_router(auto_router)
     return app
 
 

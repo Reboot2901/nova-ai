@@ -87,10 +87,14 @@ async def connect_companion(
 @router.post("/apps/launch")
 async def launch_app(
     payload: LaunchAppPayload,
+    request: Request,
     companion: SystemCompanionService = Depends(get_companion),
     storage: NovaStorage = Depends(get_storage),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
+    auto_engine = getattr(request.app.state, "auto_engine", None)
+    if auto_engine:
+        auto_engine.assert_not_emergency_stopped()
     result = await companion.launch_app(payload.app_id, dry_run=payload.dry_run)
     storage.log_activity(
         action="system.app_launched",

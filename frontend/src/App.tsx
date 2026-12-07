@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, LogOut, Menu, MessageSquare, MicOff, RefreshCw, Square, X } from 'lucide-react';
+import { Bell, LogOut, Menu, MessageSquare, MicOff, OctagonAlert, RefreshCw, Square, X } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type {
   ActivityLogItem,
@@ -38,6 +38,8 @@ import { OfficePage } from './pages/OfficePage';
 import { DocumentsPage } from './pages/DocumentsPage';
 import { CybersecurityPage } from './pages/CybersecurityPage';
 import { LearningPage, LifestylePage, ResearchPage } from './pages/IntelligenceModulesPage';
+import { AutomationsPage } from './pages/AutomationsPage';
+import { ApprovalCentrePage } from './pages/ApprovalCentrePage';
 import { AgentsPage } from './pages/AgentsPage';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { SecurityPage } from './pages/SecurityPage';
@@ -100,6 +102,14 @@ function NovaAppContent() {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [chatCoreState, setChatCoreState] = useState<NovaCoreState>('standby');
+  const [emergencyStop, setEmergencyStop] = useState<{
+    active: boolean;
+    reason: string;
+    triggered_by: string;
+    triggered_at: string | null;
+    cancelled_runs: number;
+  } | null>(null);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [lastVoiceTranscript, setLastVoiceTranscript] = useState<{
     text: string;
     provider: string;
@@ -130,20 +140,44 @@ function NovaAppContent() {
     }
   }, []);
 
+  const refreshGovernance = useCallback(async () => {
+    try {
+      const [stopRes, appRes] = await Promise.all([
+        novaApi.getEmergencyStop().catch(() => null),
+        novaApi.listApprovals().catch(() => null),
+      ]);
+      if (stopRes) setEmergencyStop(stopRes);
+      if (appRes) setPendingApprovalsCount(appRes.pending_count);
+    } catch {
+      // Handled by global readiness state
+    }
+  }, []);
+
   const loadBootstrap = useCallback(async () => {
     setReadinessLoading(true);
     setReadinessError(null);
     try {
-      const [readinessRes, prefsRes, modelsRes, agentsRes, convsRes, actRes, voiceRes] =
-        await Promise.all([
-          novaApi.getReadiness(),
-          novaApi.getPreferences(),
-          novaApi.getModels(),
-          novaApi.getAgents(),
-          novaApi.listConversations(),
-          novaApi.getActivity(60),
-          novaApi.getVoiceConfig().catch(() => null),
-        ]);
+      const [
+        readinessRes,
+        prefsRes,
+        modelsRes,
+        agentsRes,
+        convsRes,
+        actRes,
+        voiceRes,
+        stopRes,
+        approvalsRes,
+      ] = await Promise.all([
+        novaApi.getReadiness(),
+        novaApi.getPreferences(),
+        novaApi.getModels(),
+        novaApi.getAgents(),
+        novaApi.listConversations(),
+        novaApi.getActivity(60),
+        novaApi.getVoiceConfig().catch(() => null),
+        novaApi.getEmergencyStop().catch(() => null),
+        novaApi.listApprovals().catch(() => null),
+      ]);
       setReadiness(readinessRes);
       setPreferences({ ...DEFAULT_PREFERENCES, ...prefsRes });
       if (prefsRes.skip_startup_animation) {
@@ -155,6 +189,8 @@ function NovaAppContent() {
       setConversations(convsRes);
       setActivity(actRes.items);
       if (voiceRes) setVoiceConfig(voiceRes);
+      if (stopRes) setEmergencyStop(stopRes);
+      if (approvalsRes) setPendingApprovalsCount(approvalsRes.pending_count);
     } catch (err) {
       setReadiness(null);
       setReadinessError(
@@ -249,17 +285,19 @@ function NovaAppContent() {
 
   const effectiveCoreState: NovaCoreState = !backendOnline
     ? 'offline'
-    : voice.stage === 'listening'
-      ? 'listening'
-      : voice.stage === 'transcribing'
-        ? 'thinking'
-        : voice.stage === 'speaking'
-          ? 'speaking'
-          : chatCoreState !== 'standby'
-            ? chatCoreState
-            : aiConfigured
-              ? 'standby'
-              : 'awaiting_approval';
+    : emergencyStop?.active
+      ? 'error'
+      : voice.stage === 'listening'
+        ? 'listening'
+        : voice.stage === 'transcribing'
+          ? 'thinking'
+          : voice.stage === 'speaking'
+            ? 'speaking'
+            : chatCoreState !== 'standby'
+              ? chatCoreState
+              : pendingApprovalsCount > 0 || !aiConfigured
+                ? 'awaiting_approval'
+                : 'standby';
 
   const currentNav = getNavItem(activeModule);
   const notificationItems = [
@@ -386,6 +424,32 @@ function NovaAppContent() {
                 <span className="hidden sm:inline">Stop Audio</span>
               </button>
             )}
+
+            {/* Persistent Global Emergency Stop Quick Button */}
+            <button
+              type="button"
+              onClick={() => {
+                if (emergencyStop?.active) {
+                  setActiveModule('approval-centre');
+                } else {
+                  void novaApi
+                    .activateEmergencyStop('Top-bar quick Emergency Stop')
+                    .then(() => Promise.all([refreshGovernance(), refreshActivity()]));
+                }
+              }}
+              aria-label={emergencyStop?.active ? 'Emergency Stop Active — Open Approval Centre' : 'Activate Global Emergency Stop'}
+              title={emergencyStop?.active ? 'Emergency Stop ACTIVE' : 'Emergency Stop: halt workflows & tools immediately'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer border ${
+                emergencyStop?.active
+                  ? 'bg-[#EF4444] text-white border-[#EF4444] animate-pulse'
+                  : 'bg-[#EF4444]/10 hover:bg-[#EF4444]/25 text-[#FCA5A5] border-[#EF4444]/35'
+              }`}
+            >
+              <OctagonAlert className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">
+                {emergencyStop?.active ? 'STOP ACTIVE' : 'Emergency Stop'}
+              </span>
+            </button>
 
             <div className="hidden md:block">
               <StatusBadge
@@ -576,6 +640,27 @@ function NovaAppContent() {
 
           {activeModule === 'system-monitor' && (
             <SystemMonitorPage onActivityChanged={refreshActivity} />
+          )}
+
+          {activeModule === 'automations' && (
+            <AutomationsPage
+              timezone={preferences.timezone}
+              emergencyStopped={Boolean(emergencyStop?.active)}
+              onGovernanceChanged={() => {
+                void refreshGovernance();
+                void refreshActivity();
+              }}
+            />
+          )}
+
+          {activeModule === 'approval-centre' && (
+            <ApprovalCentrePage
+              emergencyStop={emergencyStop}
+              onEmergencyStopChanged={() => {
+                void refreshGovernance();
+                void refreshActivity();
+              }}
+            />
           )}
 
           {activeModule === 'ai-agents' && <AgentsPage agentsData={agentsData} />}
