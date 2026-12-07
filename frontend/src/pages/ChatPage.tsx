@@ -6,6 +6,7 @@ import {
   Edit3,
   FileText,
   History,
+  Mic,
   Paperclip,
   Plus,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import type {
@@ -43,6 +45,11 @@ interface ChatPageProps {
   onConversationsChanged: () => Promise<void>;
   onActivityChanged: () => Promise<void>;
   onCoreStateChange: (state: NovaCoreState) => void;
+  micActive: boolean;
+  interimTranscript: string;
+  onStartVoice: () => Promise<void>;
+  onStopVoice: () => void;
+  onSpeakText: (text: string) => Promise<void>;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -65,6 +72,11 @@ export function ChatPage({
   onConversationsChanged,
   onActivityChanged,
   onCoreStateChange,
+  micActive,
+  interimTranscript,
+  onStartVoice,
+  onStopVoice,
+  onSpeakText,
 }: ChatPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filteredConversations, setFilteredConversations] = useState<ConversationSummary[]>(conversations);
@@ -430,6 +442,19 @@ export function ChatPage({
     }
   };
 
+  const handleDeleteMessage = async (msg: MessageRecord) => {
+    if (!conversationDetail || conversationDetail.id === 'pending') return;
+    try {
+      await novaApi.deleteMessage(conversationDetail.id, msg.id);
+      setConversationDetail((prev) =>
+        prev ? { ...prev, messages: prev.messages.filter((m) => m.id !== msg.id) } : prev,
+      );
+      await Promise.all([onConversationsChanged(), onActivityChanged()]);
+    } catch (err) {
+      setChatError({ message: err instanceof Error ? err.message : 'Unable to delete message.' });
+    }
+  };
+
   const messages = conversationDetail?.messages ?? [];
   const hasAssistantReply = messages.some((m) => m.role === 'assistant');
 
@@ -745,17 +770,39 @@ export function ChatPage({
                         </>
                       )}
                       {!isUser && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyMessage(msg)}
+                            className="inline-flex items-center gap-1 hover:text-[#67E8F9] transition-colors cursor-pointer"
+                          >
+                            {copiedMsgId === msg.id ? (
+                              <Check className="w-3 h-3 text-[#22C55E]" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            {copiedMsgId === msg.id ? 'Copied' : 'Copy'}
+                          </button>
+                          {preferences.voice_enabled && !preferences.voice_muted && (
+                            <button
+                              type="button"
+                              onClick={() => void onSpeakText(msg.content)}
+                              className="inline-flex items-center gap-1 hover:text-[#67E8F9] transition-colors cursor-pointer"
+                            >
+                              <Volume2 className="w-3 h-3" />
+                              Speak
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {conversationDetail && conversationDetail.id !== 'pending' && (
                         <button
                           type="button"
-                          onClick={() => void handleCopyMessage(msg)}
-                          className="inline-flex items-center gap-1 hover:text-[#67E8F9] transition-colors cursor-pointer"
+                          onClick={() => void handleDeleteMessage(msg)}
+                          aria-label="Delete message"
+                          className="inline-flex items-center gap-1 hover:text-[#EF4444] transition-colors cursor-pointer"
                         >
-                          {copiedMsgId === msg.id ? (
-                            <Check className="w-3 h-3 text-[#22C55E]" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                          {copiedMsgId === msg.id ? 'Copied' : 'Copy'}
+                          <Trash2 className="w-3 h-3" />
                         </button>
                       )}
                     </div>
@@ -856,6 +903,21 @@ export function ChatPage({
             </div>
           )}
 
+          {micActive && (
+            <div className="rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/35 px-3 py-1.5 text-xs text-[#FCA5A5] flex items-center justify-between gap-2">
+              <span className="truncate">
+                Listening{interimTranscript ? `: "${interimTranscript}"` : '...'}
+              </span>
+              <button
+                type="button"
+                onClick={onStopVoice}
+                className="text-[11px] font-semibold underline shrink-0 cursor-pointer"
+              >
+                Stop &amp; Send
+              </button>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="flex items-end gap-2">
             <input
               ref={fileInputRef}
@@ -874,6 +936,23 @@ export function ChatPage({
             >
               <Paperclip className="w-4 h-4" />
             </button>
+
+            {preferences.voice_enabled && (
+              <button
+                type="button"
+                onClick={() => (micActive ? onStopVoice() : void onStartVoice())}
+                disabled={isStreaming}
+                title={micActive ? 'Stop listening & send' : 'Voice input (Alt+V)'}
+                aria-label={micActive ? 'Stop voice input' : 'Start voice input'}
+                className={`p-2.5 rounded-xl border disabled:opacity-50 cursor-pointer shrink-0 transition-colors ${
+                  micActive
+                    ? 'bg-[#EF4444]/20 text-[#FCA5A5] border-[#EF4444]/50'
+                    : 'bg-[#111C2E] hover:bg-slate-800 text-[#67E8F9] border-[#00D9FF]/30'
+                }`}
+              >
+                <Mic className={`w-4 h-4 ${micActive ? 'animate-pulse' : ''}`} />
+              </button>
+            )}
 
             <label htmlFor="nova-chat-input" className="sr-only">
               Message NOVA Core

@@ -21,6 +21,7 @@ from app.security.middleware import (
 )
 from app.services.gemini_service import GeminiService
 from app.services.storage import NovaStorage
+from app.services.voice_service import VoiceService
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ def create_app(
     settings: Settings | None = None,
     storage: NovaStorage | None = None,
     gemini: GeminiService | None = None,
+    voice: VoiceService | None = None,
 ) -> FastAPI:
     """Create and configure the NOVA AI FastAPI application."""
     resolved_settings = settings or get_settings()
@@ -37,6 +39,7 @@ def create_app(
 
     resolved_storage = storage or NovaStorage(resolved_settings.resolved_sqlite_path)
     resolved_gemini = gemini or GeminiService(resolved_settings)
+    resolved_voice = voice or VoiceService()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -74,6 +77,7 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.storage = resolved_storage
     app.state.gemini = resolved_gemini
+    app.state.voice = resolved_voice
     app.state.started_at = time.monotonic()
 
     # Security middlewares (order matters: CORS wraps responses cleanly)

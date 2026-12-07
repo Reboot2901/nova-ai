@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Bell, Menu, MessageSquare, RefreshCw, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Bell, Menu, MessageSquare, MicOff, RefreshCw, Square, X } from 'lucide-react';
 import type {
   ActivityLogItem,
   AgentsResponse,
@@ -9,9 +9,11 @@ import type {
   NovaCoreState,
   SystemReadinessResponse,
   UserPreferences,
+  VoiceConfigResponse,
 } from './types/nova';
 import { novaApi } from './services/api';
 import { getNavItem } from './utils/navigation';
+import { useVoiceEngine } from './hooks/useVoiceEngine';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { AmbientParticles } from './components/common/AmbientParticles';
 import { StatusBadge } from './components/common/StatusBadge';
@@ -19,6 +21,7 @@ import { StartupSequence } from './components/core/StartupSequence';
 import { Sidebar } from './components/layout/Sidebar';
 import { CommandCentrePage } from './pages/CommandCentrePage';
 import { ChatPage } from './pages/ChatPage';
+import { VoiceAssistantPage } from './pages/VoiceAssistantPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { SecurityPage } from './pages/SecurityPage';
@@ -30,7 +33,7 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   greeting_style: 'professional',
   tone: 'balanced',
   response_length: 'concise',
-  preferred_model: 'gemini-3.8-flash',
+  preferred_model: 'gemini-3.6-flash',
   max_output_tokens: 2048,
   temperature: 0.7,
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -39,6 +42,17 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   skip_startup_animation: false,
   startup_voice_enabled: false,
   ambient_particles: true,
+  voice_enabled: true,
+  voice_language: 'en-US',
+  voice_id: 'en-US-AriaNeural',
+  voice_speed: 1.0,
+  voice_volume: 0.9,
+  voice_muted: false,
+  voice_auto_speak: true,
+  voice_continuous_mode: false,
+  voice_wake_word_enabled: false,
+  voice_cloud_processing_enabled: true,
+  voice_silence_timeout_ms: 1800,
 };
 
 function NovaAppContent() {
@@ -54,14 +68,26 @@ function NovaAppContent() {
 
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
-  const [defaultModel, setDefaultModel] = useState('gemini-3.8-flash');
+  const [defaultModel, setDefaultModel] = useState('gemini-3.6-flash');
   const [agentsData, setAgentsData] = useState<AgentsResponse | null>(null);
+  const [voiceConfig, setVoiceConfig] = useState<VoiceConfigResponse | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activity, setActivity] = useState<ActivityLogItem[]>([]);
 
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [chatCoreState, setChatCoreState] = useState<NovaCoreState>('standby');
+  const [lastVoiceTranscript, setLastVoiceTranscript] = useState<{
+    text: string;
+    provider: string;
+    isExternal: boolean;
+    seq: number;
+  } | null>(null);
+
+  const activeModuleRef = useRef<NavModuleId>(activeModule);
+  useEffect(() => {
+    activeModuleRef.current = activeModule;
+  }, [activeModule]);
 
   const refreshConversations = useCallback(async () => {
     try {
@@ -85,16 +111,18 @@ function NovaAppContent() {
     setReadinessLoading(true);
     setReadinessError(null);
     try {
-      const [readinessRes, prefsRes, modelsRes, agentsRes, convsRes, actRes] = await Promise.all([
-        novaApi.getReadiness(),
-        novaApi.getPreferences(),
-        novaApi.getModels(),
-        novaApi.getAgents(),
-        novaApi.listConversations(),
-        novaApi.getActivity(60),
-      ]);
+      const [readinessRes, prefsRes, modelsRes, agentsRes, convsRes, actRes, voiceRes] =
+        await Promise.all([
+          novaApi.getReadiness(),
+          novaApi.getPreferences(),
+          novaApi.getModels(),
+          novaApi.getAgents(),
+          novaApi.listConversations(),
+          novaApi.getActivity(60),
+          novaApi.getVoiceConfig().catch(() => null),
+        ]);
       setReadiness(readinessRes);
-      setPreferences(prefsRes);
+      setPreferences({ ...DEFAULT_PREFERENCES, ...prefsRes });
       if (prefsRes.skip_startup_animation) {
         setShowStartup(false);
       }
@@ -103,6 +131,7 @@ function NovaAppContent() {
       setAgentsData(agentsRes);
       setConversations(convsRes);
       setActivity(actRes.items);
+      if (voiceRes) setVoiceConfig(voiceRes);
     } catch (err) {
       setReadiness(null);
       setReadinessError(
@@ -119,11 +148,53 @@ function NovaAppContent() {
     void loadBootstrap();
   }, [loadBootstrap]);
 
-  const handleSavePreferences = async (next: UserPreferences) => {
-    const saved = await novaApi.savePreferences(next);
-    setPreferences(saved);
-    await refreshActivity();
-  };
+  const handleSavePreferences = useCallback(
+    async (next: UserPreferences) => {
+      const saved = await novaApi.savePreferences(next);
+      setPreferences({ ...DEFAULT_PREFERENCES, ...saved });
+      const [newReadiness, newVoice] = await Promise.all([
+        novaApi.getReadiness().catch(() => null),
+        novaApi.getVoiceConfig().catch(() => null),
+      ]);
+      if (newReadiness) setReadiness(newReadiness);
+      if (newVoice) setVoiceConfig(newVoice);
+      await refreshActivity();
+    },
+    [refreshActivity],
+  );
+
+  const handleVoiceTranscript = useCallback(
+    (transcript: string, meta: { provider: string; isExternal: boolean }) => {
+      if (activeModuleRef.current === 'voice-assistant') {
+        setLastVoiceTranscript({
+          text: transcript,
+          provider: meta.provider,
+          isExternal: meta.isExternal,
+          seq: Date.now(),
+        });
+      } else {
+        setPendingPrompt(transcript);
+        setActiveModule('ai-chat');
+      }
+    },
+    [],
+  );
+
+  const handleDisableWakeWord = useCallback(() => {
+    if (preferences.voice_wake_word_enabled) {
+      void handleSavePreferences({ ...preferences, voice_wake_word_enabled: false });
+    }
+  }, [handleSavePreferences, preferences]);
+
+  const backendOnline = Boolean(readiness && !readinessError);
+  const aiConfigured = Boolean(readiness?.ai_configured);
+
+  const voice = useVoiceEngine({
+    preferences,
+    aiConfigured,
+    onTranscriptReady: handleVoiceTranscript,
+    onDisableWakeWord: handleDisableWakeWord,
+  });
 
   const handleQuickPrompt = (prompt: string) => {
     setActiveConversationId(null);
@@ -136,16 +207,19 @@ function NovaAppContent() {
     setActiveModule('ai-chat');
   };
 
-  const backendOnline = Boolean(readiness && !readinessError);
-  const aiConfigured = Boolean(readiness?.ai_configured);
-
   const effectiveCoreState: NovaCoreState = !backendOnline
     ? 'offline'
-    : chatCoreState !== 'standby'
-      ? chatCoreState
-      : aiConfigured
-        ? 'standby'
-        : 'awaiting_approval';
+    : voice.stage === 'listening'
+      ? 'listening'
+      : voice.stage === 'transcribing'
+        ? 'thinking'
+        : voice.stage === 'speaking'
+          ? 'speaking'
+          : chatCoreState !== 'standby'
+            ? chatCoreState
+            : aiConfigured
+              ? 'standby'
+              : 'awaiting_approval';
 
   const currentNav = getNavItem(activeModule);
   const notificationItems = [
@@ -163,8 +237,16 @@ function NovaAppContent() {
         ]
       : []),
     {
+      id: 'phase2',
+      title: 'Phase 2 Voice Engine Ready',
+      detail: preferences.voice_enabled
+        ? 'Push-to-talk (Alt+V), multi-language Edge TTS, silence detection, and optional wake word are available.'
+        : 'Voice features are currently disabled in Settings.',
+      severity: preferences.voice_enabled ? ('ready' as const) : ('offline' as const),
+    },
+    {
       id: 'phase1',
-      title: 'Phase 1 Local Dev Mode',
+      title: 'Local Dev Storage Active',
       detail: 'SQLite storage is active. Firebase Authentication and Cloud Firestore arrive in Phase 3.',
       severity: 'local_dev' as const,
     },
@@ -203,8 +285,8 @@ function NovaAppContent() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col relative z-10">
-        {/* Top Bar */}
-        <header className="h-16 px-3.5 sm:px-6 border-b border-[#00D9FF]/12 bg-[#070B14]/85 backdrop-blur-md sticky top-0 z-30 flex items-center justify-between gap-3">
+        {/* Top Bar with Persistent Microphone Activity Indicator & Instant Mic-Off */}
+        <header className="h-16 px-3.5 sm:px-6 border-b border-[#00D9FF]/12 bg-[#070B14]/85 backdrop-blur-md sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -222,8 +304,38 @@ function NovaAppContent() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <div className="hidden sm:block">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {/* Persistent Global Mic-Active Indicator + Immediate Mic-Off */}
+            {(voice.micActive || voice.wakeWordListening) && (
+              <button
+                type="button"
+                onClick={voice.killMicrophone}
+                aria-label="Turn microphone off immediately"
+                data-testid="global-mic-off"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EF4444]/20 hover:bg-[#EF4444]/30 text-[#FCA5A5] border border-[#EF4444]/50 text-xs font-semibold cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-[#EF4444] animate-pulse" aria-hidden="true" />
+                <span className="hidden sm:inline">
+                  {voice.micActive ? 'Mic Active · Off' : 'Wake Word · Off'}
+                </span>
+                <MicOff className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {/* Instant Stop Speaking control when NOVA is talking */}
+            {voice.stage === 'speaking' && (
+              <button
+                type="button"
+                onClick={voice.stopSpeaking}
+                aria-label="Stop NOVA speaking"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 text-[#FDE68A] border border-[#F59E0B]/40 text-xs font-medium cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span className="hidden sm:inline">Stop Audio</span>
+              </button>
+            )}
+
+            <div className="hidden md:block">
               <StatusBadge
                 status={!backendOnline ? 'offline' : aiConfigured ? 'connected' : 'unconfigured'}
                 label={!backendOnline ? 'Core Offline' : aiConfigured ? 'AI Connected' : 'AI Unconfigured'}
@@ -237,7 +349,7 @@ function NovaAppContent() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00D9FF]/15 hover:bg-[#00D9FF]/25 text-[#67E8F9] border border-[#00D9FF]/35 text-xs font-medium cursor-pointer"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                <span className="hidden xs:inline">Chat</span>
+                <span className="hidden sm:inline">Chat</span>
               </button>
             )}
 
@@ -316,6 +428,11 @@ function NovaAppContent() {
               conversations={conversations}
               activity={activity}
               coreState={effectiveCoreState}
+              audioLevels={voice.audioLevels}
+              micActive={voice.micActive}
+              onToggleVoice={() =>
+                voice.micActive ? voice.stopListening() : void voice.startListening()
+              }
               onNavigate={setActiveModule}
               onQuickPrompt={handleQuickPrompt}
               onOpenConversation={handleOpenConversation}
@@ -336,6 +453,38 @@ function NovaAppContent() {
               onConversationsChanged={refreshConversations}
               onActivityChanged={refreshActivity}
               onCoreStateChange={setChatCoreState}
+              micActive={voice.micActive}
+              interimTranscript={voice.interimTranscript}
+              onStartVoice={voice.startListening}
+              onStopVoice={voice.stopListening}
+              onSpeakText={voice.speak}
+            />
+          )}
+
+          {activeModule === 'voice-assistant' && (
+            <VoiceAssistantPage
+              preferences={preferences}
+              voiceConfig={voiceConfig}
+              aiConfigured={aiConfigured}
+              voiceStage={voice.stage}
+              interimTranscript={voice.interimTranscript}
+              audioLevels={voice.audioLevels}
+              micActive={voice.micActive}
+              wakeWordListening={voice.wakeWordListening}
+              micError={voice.micError}
+              activeTtsProvider={voice.activeTtsProvider}
+              activeSttProvider={voice.activeSttProvider}
+              browserSttSupported={voice.browserSttSupported}
+              onStartListening={voice.startListening}
+              onStopListening={voice.stopListening}
+              onSpeak={voice.speak}
+              onStopSpeaking={voice.stopSpeaking}
+              onKillMicrophone={voice.killMicrophone}
+              onClearMicError={voice.clearMicError}
+              onSavePreferences={handleSavePreferences}
+              onConversationsChanged={refreshConversations}
+              onActivityChanged={refreshActivity}
+              lastVoiceTranscript={lastVoiceTranscript}
             />
           )}
 
@@ -352,6 +501,7 @@ function NovaAppContent() {
               preferences={preferences}
               models={models}
               readiness={readiness}
+              voiceConfig={voiceConfig}
               onSave={handleSavePreferences}
               onReplayStartup={() => setShowStartup(true)}
             />

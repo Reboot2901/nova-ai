@@ -9,6 +9,7 @@ interface NovaCoreProps {
   label?: string;
   sublabel?: string;
   showWaveform?: boolean;
+  audioLevels?: number[];
 }
 
 const STATE_PALETTE: Record<
@@ -112,6 +113,7 @@ export function NovaCore({
   label,
   sublabel,
   showWaveform = true,
+  audioLevels,
 }: NovaCoreProps) {
   const osReducedMotion = useReducedMotion();
   const disableMotion = Boolean(reducedMotion || osReducedMotion || intensity === 'off');
@@ -286,40 +288,59 @@ export function NovaCore({
         </svg>
       </div>
 
-      {/* Audio-reactive waveform strip */}
+      {/* Audio-reactive waveform strip (uses real Web Audio levels when available) */}
       {showWaveform && (
         <div
-          className="mt-2 flex items-center justify-center gap-1 h-5"
+          className="mt-2 flex items-center justify-center gap-1 h-6"
           aria-hidden="true"
+          data-testid="nova-core-waveform"
         >
-          {WAVE_BARS.map((heightFactor, idx) => (
-            <motion.span
-              key={idx}
-              className="w-1 rounded-full"
-              style={{ backgroundColor: palette.primary }}
-              animate={
-                !disableMotion && activeWave
-                  ? {
-                      height: [
-                        `${Math.max(4, heightFactor * 8)}px`,
-                        `${Math.max(6, heightFactor * 20)}px`,
-                        `${Math.max(4, heightFactor * 7)}px`,
-                      ],
-                      opacity: [0.45, 0.95, 0.45],
-                    }
-                  : {
-                      height: state === 'offline' ? '3px' : `${Math.max(4, heightFactor * 7)}px`,
-                      opacity: state === 'offline' ? 0.28 : 0.42,
-                    }
-              }
-              transition={{
-                duration: 0.75 + (idx % 4) * 0.14,
-                repeat: Infinity,
-                ease: 'easeInOut',
-                delay: idx * 0.05,
-              }}
-            />
-          ))}
+          {WAVE_BARS.map((heightFactor, idx) => {
+            const liveLevel =
+              audioLevels && audioLevels.length === WAVE_BARS.length ? audioLevels[idx] : null;
+            if (liveLevel !== null && (state === 'listening' || state === 'speaking')) {
+              const barPx = Math.max(4, Math.min(24, Math.round(4 + liveLevel * 20)));
+              return (
+                <span
+                  key={idx}
+                  className="w-1 rounded-full transition-[height] duration-75"
+                  style={{
+                    backgroundColor: palette.primary,
+                    height: `${barPx}px`,
+                    opacity: Math.min(1, 0.45 + liveLevel * 0.55),
+                  }}
+                />
+              );
+            }
+            return (
+              <motion.span
+                key={idx}
+                className="w-1 rounded-full"
+                style={{ backgroundColor: palette.primary }}
+                animate={
+                  !disableMotion && activeWave
+                    ? {
+                        height: [
+                          `${Math.max(4, heightFactor * 8)}px`,
+                          `${Math.max(6, heightFactor * 20)}px`,
+                          `${Math.max(4, heightFactor * 7)}px`,
+                        ],
+                        opacity: [0.45, 0.95, 0.45],
+                      }
+                    : {
+                        height: state === 'offline' ? '3px' : `${Math.max(4, heightFactor * 7)}px`,
+                        opacity: state === 'offline' ? 0.28 : 0.42,
+                      }
+                }
+                transition={{
+                  duration: 0.75 + (idx % 4) * 0.14,
+                  repeat: Infinity,
+                  ease: 'easeInOut',
+                  delay: idx * 0.05,
+                }}
+              />
+            );
+          })}
         </div>
       )}
 

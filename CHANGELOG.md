@@ -2,6 +2,16 @@
 
 All notable changes to **NOVA AI** are documented in this file.
 
+## [1.0.0-phase2] — 2026-12-07
+
+### Added — Phase 2: NOVA Voice
+- Backend `VoiceService` with neural `edge-tts` MP3 synthesis (`POST /api/v1/voice/speak`), in-memory Gemini multimodal audio transcription (`POST /api/v1/voice/transcribe`), voice configuration catalog (`GET /api/v1/voice/config`), and zero raw-audio disk retention.
+- Multi-language voice profiles across English (US/IN/UK), Tamil (`ta-IN`), Malayalam (`ml-IN`), Telugu (`te-IN`), and Hindi (`hi-IN`).
+- Individual transcript deletion endpoint (`DELETE /api/v1/conversations/{id}/messages/{message_id}`).
+- Live Web Audio API `AnalyserNode` frequency bars wired directly into `NovaCore` plus RMS silence auto-stop detection.
+- `VoiceAssistantPage` console featuring push-to-talk (`Alt+V`), live interim transcription, continuous conversation mode, voice interruption (barge-in), speaking speed/volume/mute controls, cloud-speech privacy toggle, and explicit consent-gated local `"Hey NOVA"` wake word.
+- Persistent global top-bar **Microphone Active** indicator with immediate one-click **Mic Off** kill switch and integrated voice buttons in AI Chat, Command Centre, and Settings.
+
 ## [1.0.0-phase1] — 2026-12-07
 
 ### Added — Phase 1: NOVA Foundation

@@ -343,6 +343,20 @@ class NovaStorage:
             created_at=now,
         )
 
+    def delete_message(self, conversation_id: str, message_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM messages WHERE id = ? AND conversation_id = ?;",
+                (message_id, conversation_id),
+            )
+            if cursor.rowcount > 0:
+                conn.execute(
+                    "UPDATE conversations SET updated_at = ? WHERE id = ?;",
+                    (utc_now_iso(), conversation_id),
+                )
+                return True
+            return False
+
     def delete_last_assistant_message(self, conversation_id: str) -> bool:
         with self._lock, self._connect() as conn:
             last_msg = conn.execute(

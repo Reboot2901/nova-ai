@@ -2,7 +2,7 @@
 
 > **Your world. Intelligently connected.**
 
-NOVA AI is a private, modular, security-first personal autonomous AI assistant built for Windows 11 and responsive web/PWA devices. Developed using a strict 8-phase engineering cadence, **Phase 1 (NOVA Foundation)** is complete and locally verified.
+NOVA AI is a private, modular, security-first personal autonomous AI assistant built for Windows 11 and responsive web/PWA devices. Developed using a strict 8-phase engineering cadence, **Phase 1 (NOVA Foundation)** and **Phase 2 (NOVA Voice)** are complete and verified.
 
 ---
 
@@ -42,6 +42,13 @@ flowchart LR
   - Safe Phase 1 text/code file attachment preview (`POST /api/v1/attachments/preview`) wrapped in `<untrusted_attachment>` prompt-injection delimiters, with binary documents (`.pdf`, `.docx`, `.xlsx`) transparently labelled as pending Phase 6 (NOVA Docs).
 - **20-Module Navigation Shell**: Active Phase 1 modules (`Command Centre`, `AI Chat`, `AI Agents`, `Activity Logs`, `Security`, `Settings`) plus honest roadmap panels for upcoming Phases 2–8 with zero non-functional buttons or fake data.
 - **Security-by-Design (Phase 1)**: Server-side-only API keys, explicit CORS allowlist, per-IP sliding-window rate limiting, payload size caps, HTTP security headers, secret-redacting logging, and deny-by-default placeholder Firebase rules.
+
+## Implemented Features (Phase 2 — NOVA Voice)
+
+- **Two-Way Voice Console (`Voice Assistant`)**: Push-to-talk (`Alt+V`), live interim transcription, silence detection auto-stop, optional continuous conversation mode, and instant voice interruption (barge-in).
+- **Multi-Language Neural TTS & STT**: `edge-tts` neural MP3 synthesis (`POST /api/v1/voice/speak`) and in-memory Gemini multimodal audio STT (`POST /api/v1/voice/transcribe`) with automatic browser Web Speech API fallbacks across English (US/IN/UK), Tamil (`ta-IN`), Malayalam (`ml-IN`), Telugu (`te-IN`), and Hindi (`hi-IN`).
+- **Audio-Reactive NOVA Core**: Live Web Audio API `AnalyserNode` frequency levels animate the NOVA Intelligence Core waveform in real time during listening and speech playback.
+- **Voice Privacy & Consent-Gated Wake Word**: Zero raw-audio retention on disk, toggleable cloud vs local browser-only speech processing, individual transcript deletion, persistent top-bar **Mic Active** indicator with instant **Mic Off** switch, and explicit consent dialog before enabling optional local `"Hey NOVA"` wake-word detection.
 
 ---
 
@@ -149,6 +156,10 @@ npm.cmd run build
 | `POST` | `/api/v1/chat/stream` | Server-Sent Events (SSE) streaming chat |
 | `POST` | `/api/v1/conversations/{id}/regenerate` | Regenerate the last assistant turn via SSE |
 | `POST` | `/api/v1/attachments/preview` | Safe Phase 1 text preview & file validation |
+| `GET` | `/api/v1/voice/config` | Voice languages, 15 neural profiles & privacy capabilities |
+| `POST` | `/api/v1/voice/transcribe` | In-memory audio STT (zero raw-audio retention) |
+| `POST` | `/api/v1/voice/speak` | Neural Edge TTS MP3 audio synthesis |
+| `DELETE` | `/api/v1/conversations/{id}/messages/{message_id}` | Delete an individual chat/voice transcript message |
 | `GET` | `/api/v1/activity` | Real backend audit log entries |
 
 ---

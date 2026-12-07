@@ -121,6 +121,54 @@ export interface UserPreferences {
   skip_startup_animation: boolean;
   startup_voice_enabled: boolean;
   ambient_particles: boolean;
+  // Phase 2 — NOVA Voice
+  voice_enabled: boolean;
+  voice_language: string;
+  voice_id: string;
+  voice_speed: number;
+  voice_volume: number;
+  voice_muted: boolean;
+  voice_auto_speak: boolean;
+  voice_continuous_mode: boolean;
+  voice_wake_word_enabled: boolean;
+  voice_cloud_processing_enabled: boolean;
+  voice_silence_timeout_ms: number;
+}
+
+export interface VoiceLanguageOption {
+  code: string;
+  label: string;
+  native_label: string;
+}
+
+export interface VoiceOption {
+  id: string;
+  label: string;
+  language: string;
+  gender: 'female' | 'male' | 'neutral';
+  provider: string;
+  style: string;
+}
+
+export interface VoiceConfigResponse {
+  voice_enabled: boolean;
+  cloud_speech_enabled: boolean;
+  edge_tts_available: boolean;
+  cloud_stt_available: boolean;
+  stt_providers: string[];
+  tts_providers: string[];
+  languages: VoiceLanguageOption[];
+  voices: VoiceOption[];
+  privacy_notice: string;
+}
+
+export interface TranscribeResponse {
+  text: string;
+  language: string;
+  provider: string;
+  processing_location: 'local' | 'external';
+  duration_ms: number;
+  raw_audio_retained: boolean;
 }
 
 export interface AttachmentContext {

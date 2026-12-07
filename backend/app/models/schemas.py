@@ -96,6 +96,61 @@ class UserPreferences(BaseModel):
     skip_startup_animation: bool = False
     startup_voice_enabled: bool = False
     ambient_particles: bool = True
+    # Phase 2 — NOVA Voice preferences
+    voice_enabled: bool = True
+    voice_language: str = Field(default="en-US", min_length=2, max_length=16)
+    voice_id: str = Field(default="en-US-AriaNeural", min_length=2, max_length=80)
+    voice_speed: float = Field(default=1.0, ge=0.6, le=1.8)
+    voice_volume: float = Field(default=0.9, ge=0.0, le=1.0)
+    voice_muted: bool = False
+    voice_auto_speak: bool = True
+    voice_continuous_mode: bool = False
+    voice_wake_word_enabled: bool = False
+    voice_cloud_processing_enabled: bool = True
+    voice_silence_timeout_ms: int = Field(default=1800, ge=800, le=5000)
+
+
+class VoiceLanguageOption(BaseModel):
+    code: str
+    label: str
+    native_label: str
+
+
+class VoiceOption(BaseModel):
+    id: str
+    label: str
+    language: str
+    gender: Literal["female", "male", "neutral"]
+    provider: str
+    style: str
+
+
+class VoiceConfigResponse(BaseModel):
+    voice_enabled: bool
+    cloud_speech_enabled: bool
+    edge_tts_available: bool
+    cloud_stt_available: bool
+    stt_providers: list[str]
+    tts_providers: list[str]
+    languages: list[VoiceLanguageOption]
+    voices: list[VoiceOption]
+    privacy_notice: str
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    voice_id: str | None = Field(default=None, max_length=80)
+    language: str | None = Field(default=None, max_length=16)
+    rate: float | None = Field(default=None, ge=0.6, le=1.8)
+
+
+class TranscribeResponse(BaseModel):
+    text: str
+    language: str
+    provider: str
+    processing_location: Literal["local", "external"]
+    duration_ms: int
+    raw_audio_retained: bool = False
 
 
 class AttachmentContext(BaseModel):

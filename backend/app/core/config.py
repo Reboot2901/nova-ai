@@ -105,7 +105,7 @@ class Settings(BaseSettings):
         default="development", alias="NOVA_ENV"
     )
     nova_app_name: str = Field(default="NOVA AI", alias="NOVA_APP_NAME")
-    nova_version: str = Field(default="1.0.0-phase1", alias="NOVA_VERSION")
+    nova_version: str = Field(default="1.0.0-phase2", alias="NOVA_VERSION")
     nova_host: str = Field(default="127.0.0.1", alias="NOVA_HOST")
     nova_port: int = Field(default=8000, alias="NOVA_PORT")
     nova_log_level: str = Field(default="INFO", alias="NOVA_LOG_LEVEL")
@@ -115,7 +115,7 @@ class Settings(BaseSettings):
         alias="NOVA_ALLOWED_ORIGINS",
     )
     nova_rate_limit_per_minute: int = Field(default=60, alias="NOVA_RATE_LIMIT_PER_MINUTE")
-    nova_max_request_bytes: int = Field(default=5_242_880, alias="NOVA_MAX_REQUEST_BYTES")
+    nova_max_request_bytes: int = Field(default=10_485_760, alias="NOVA_MAX_REQUEST_BYTES")
 
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
     nova_default_model: str = Field(default="gemini-3.8-flash", alias="NOVA_DEFAULT_MODEL")

@@ -8,7 +8,9 @@ import type {
   MessageRecord,
   ModelsResponse,
   SystemReadinessResponse,
+  TranscribeResponse,
   UserPreferences,
+  VoiceConfigResponse,
 } from '../types/nova';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') || '';
@@ -96,6 +98,65 @@ export const novaApi = {
     requestJson<{ deleted: boolean; conversation_id: string }>(`/api/v1/conversations/${id}`, {
       method: 'DELETE',
     }),
+  deleteMessage: (conversationId: string, messageId: string) =>
+    requestJson<{ deleted: boolean; conversation_id: string; message_id: string }>(
+      `/api/v1/conversations/${conversationId}/messages/${messageId}`,
+      { method: 'DELETE' },
+    ),
+  getVoiceConfig: () => requestJson<VoiceConfigResponse>('/api/v1/voice/config'),
+  transcribeAudio: (audioBlob: Blob, language: string) => {
+    const form = new FormData();
+    const ext = audioBlob.type.includes('ogg')
+      ? 'ogg'
+      : audioBlob.type.includes('wav')
+        ? 'wav'
+        : 'webm';
+    form.append('audio', audioBlob, `recording.${ext}`);
+    form.append('language', language);
+    return requestJson<TranscribeResponse>('/api/v1/voice/transcribe', {
+      method: 'POST',
+      body: form,
+    });
+  },
+  speakText: async (
+    payload: { text: string; voice_id?: string; language?: string; rate?: number },
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; provider: string; voiceId: string }> => {
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE}/api/v1/voice/speak`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+        body: JSON.stringify(payload),
+        signal,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      throw new NovaApiError('Unable to reach NOVA voice synthesis endpoint.', 'BACKEND_UNREACHABLE', 0);
+    }
+    if (!response.ok) {
+      let code = `HTTP_${response.status}`;
+      let message = `Speech synthesis failed (${response.status})`;
+      try {
+        const body = await response.json();
+        if (body?.error) {
+          code = body.error.code || code;
+          message = body.error.message || message;
+        }
+      } catch {
+        // Ignore parse error
+      }
+      throw new NovaApiError(message, code, response.status);
+    }
+    const blob = await response.blob();
+    return {
+      blob,
+      provider: response.headers.get('X-Voice-Provider') || 'edge-tts',
+      voiceId: response.headers.get('X-Voice-Id') || payload.voice_id || 'en-US-AriaNeural',
+    };
+  },
   previewAttachment: (file: File) => {
     const form = new FormData();
     form.append('file', file);

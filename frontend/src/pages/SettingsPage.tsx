@@ -1,12 +1,18 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, RotateCcw, Save, Settings as SettingsIcon } from 'lucide-react';
-import type { ModelCatalogItem, SystemReadinessResponse, UserPreferences } from '../types/nova';
+import type {
+  ModelCatalogItem,
+  SystemReadinessResponse,
+  UserPreferences,
+  VoiceConfigResponse,
+} from '../types/nova';
 import { StatusBadge } from '../components/common/StatusBadge';
 
 interface SettingsPageProps {
   preferences: UserPreferences;
   models: ModelCatalogItem[];
   readiness: SystemReadinessResponse | null;
+  voiceConfig: VoiceConfigResponse | null;
   onSave: (next: UserPreferences) => Promise<void>;
   onReplayStartup: () => void;
 }
@@ -15,6 +21,7 @@ export function SettingsPage({
   preferences,
   models,
   readiness,
+  voiceConfig,
   onSave,
   onReplayStartup,
 }: SettingsPageProps) {
@@ -229,6 +236,138 @@ export function SettingsPage({
               className="w-full accent-[#00D9FF]"
             />
           </div>
+        </div>
+      </section>
+
+      {/* Voice & Audio Privacy (Phase 2) */}
+      <section className="nova-glass rounded-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[#67E8F9] uppercase tracking-wider">
+            Voice &amp; Audio Privacy (Phase 2)
+          </h2>
+          <StatusBadge
+            status={draft.voice_enabled ? 'ready' : 'offline'}
+            label={draft.voice_enabled ? 'Enabled' : 'Disabled'}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="pref-voice-lang" className="block text-xs text-[#94A3B8] mb-1.5">
+              Preferred Spoken Language
+            </label>
+            <select
+              id="pref-voice-lang"
+              value={draft.voice_language}
+              onChange={(e) => {
+                const lang = e.target.value;
+                const match = voiceConfig?.voices.find((v) => v.language === lang);
+                setDraft({
+                  ...draft,
+                  voice_language: lang,
+                  voice_id: match ? match.id : draft.voice_id,
+                });
+              }}
+              className="w-full rounded-xl bg-[#070B14] border border-slate-700 px-3.5 py-2 text-sm text-[#E6F1FF]"
+            >
+              {(voiceConfig?.languages ?? []).map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label} ({lang.native_label})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="pref-voice-id" className="block text-xs text-[#94A3B8] mb-1.5">
+              Voice Profile
+            </label>
+            <select
+              id="pref-voice-id"
+              value={draft.voice_id}
+              onChange={(e) => setDraft({ ...draft, voice_id: e.target.value })}
+              className="w-full rounded-xl bg-[#070B14] border border-slate-700 px-3.5 py-2 text-sm text-[#E6F1FF]"
+            >
+              {(voiceConfig?.voices ?? []).map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label} ({v.language})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="pref-voice-speed" className="block text-xs text-[#94A3B8] mb-1.5">
+              Speaking Speed ({draft.voice_speed.toFixed(1)}x)
+            </label>
+            <input
+              id="pref-voice-speed"
+              type="range"
+              min={0.6}
+              max={1.8}
+              step={0.1}
+              value={draft.voice_speed}
+              onChange={(e) => setDraft({ ...draft, voice_speed: Number(e.target.value) })}
+              className="w-full accent-[#00D9FF]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="pref-voice-vol" className="block text-xs text-[#94A3B8] mb-1.5">
+              Voice Volume ({Math.round(draft.voice_volume * 100)}%)
+            </label>
+            <input
+              id="pref-voice-vol"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={draft.voice_volume}
+              onChange={(e) => setDraft({ ...draft, voice_volume: Number(e.target.value) })}
+              className="w-full accent-[#00D9FF]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          {[
+            {
+              key: 'voice_enabled' as const,
+              label: 'Enable Voice Features',
+              desc: 'Turn off to disable all microphone and voice playback controls.',
+            },
+            {
+              key: 'voice_cloud_processing_enabled' as const,
+              label: 'Cloud Speech Processing (Edge TTS + Gemini STT)',
+              desc: 'Disable to keep STT & TTS strictly inside local browser APIs.',
+            },
+            {
+              key: 'voice_auto_speak' as const,
+              label: 'Auto-Speak Voice Console Replies',
+              desc: 'Speak NOVA responses aloud automatically in Voice Console.',
+            },
+            {
+              key: 'voice_muted' as const,
+              label: 'Mute Voice Output',
+              desc: 'Silence spoken audio while keeping transcription available.',
+            },
+          ].map((toggle) => (
+            <label
+              key={toggle.key}
+              className="flex items-start justify-between gap-3 rounded-xl bg-[#070B14]/70 border border-slate-800 p-3.5 cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#E6F1FF]">{toggle.label}</div>
+                <div className="text-[11px] text-[#94A3B8] mt-0.5">{toggle.desc}</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft[toggle.key]}
+                onChange={(e) => setDraft({ ...draft, [toggle.key]: e.target.checked })}
+                className="accent-[#00D9FF] mt-0.5"
+              />
+            </label>
+          ))}
         </div>
       </section>
 

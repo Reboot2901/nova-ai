@@ -39,6 +39,9 @@ interface CommandCentrePageProps {
   conversations: ConversationSummary[];
   activity: ActivityLogItem[];
   coreState: NovaCoreState;
+  audioLevels: number[];
+  micActive: boolean;
+  onToggleVoice: () => void;
   onNavigate: (module: NavModuleId) => void;
   onQuickPrompt: (prompt: string) => void;
   onOpenConversation: (id: string) => void;
@@ -89,6 +92,9 @@ export function CommandCentrePage({
   conversations,
   activity,
   coreState,
+  audioLevels,
+  micActive,
+  onToggleVoice,
   onNavigate,
   onQuickPrompt,
   onOpenConversation,
@@ -274,12 +280,22 @@ export function CommandCentrePage({
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => onNavigate('voice-assistant')}
-                    title="Voice interaction arrives in Phase 2"
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl bg-[#111C2E] hover:bg-[#16243b] text-[#94A3B8] hover:text-[#67E8F9] border border-slate-700/80 text-xs font-medium cursor-pointer shrink-0"
+                    onClick={preferences.voice_enabled ? onToggleVoice : () => onNavigate('voice-assistant')}
+                    title={
+                      preferences.voice_enabled
+                        ? micActive
+                          ? 'Stop listening'
+                          : 'Push to talk (Alt+V)'
+                        : 'Voice disabled — open Voice Console'
+                    }
+                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl border text-xs font-medium cursor-pointer shrink-0 transition-colors ${
+                      micActive
+                        ? 'bg-[#EF4444]/20 text-[#FCA5A5] border-[#EF4444]/50'
+                        : 'bg-[#111C2E] hover:bg-[#16243b] text-[#67E8F9] border-[#00D9FF]/30'
+                    }`}
                   >
-                    <Mic className="w-4 h-4" />
-                    <span className="sm:hidden">Voice (P2)</span>
+                    <Mic className={`w-4 h-4 ${micActive ? 'animate-pulse' : ''}`} />
+                    <span className="sm:hidden">{micActive ? 'Stop Mic' : 'Voice'}</span>
                   </button>
                   <button
                     type="submit"
@@ -315,11 +331,12 @@ export function CommandCentrePage({
               size="md"
               intensity={preferences.animation_intensity}
               reducedMotion={preferences.reduced_motion}
+              audioLevels={audioLevels}
               sublabel={
                 readinessError
                   ? 'Backend unreachable'
                   : readiness?.ai_configured
-                    ? 'Gemini SDK active'
+                    ? 'Gemini SDK · Voice Ready'
                     : 'Awaiting Gemini API key'
               }
             />

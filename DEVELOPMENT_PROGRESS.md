@@ -2,7 +2,7 @@
 
 **Project:** NOVA — Neural Optimised Virtual Assistant  
 **Tagline:** Your world. Intelligently connected.  
-**Current Active Phase:** Phase 1 — NOVA Foundation (Completed & Verified; ready for Phase 2 upon approval)  
+**Current Active Phase:** Phase 2 — NOVA Voice (Completed & Verified; ready for Phase 3 upon approval)  
 **Last Updated:** 2026-12-07  
 
 ---
@@ -10,8 +10,8 @@
 ## Phase Overview
 
 - [x] **Phase 1 — NOVA Foundation** (100% — Completed & Verified)
-- [ ] **Phase 2 — NOVA Voice** (Next)
-- [ ] **Phase 3 — Firebase and NOVA Memory** (Planned)
+- [x] **Phase 2 — NOVA Voice** (100% — Completed & Verified)
+- [ ] **Phase 3 — Firebase and NOVA Memory** (Next)
 - [ ] **Phase 4 — NOVA System** (Planned)
 - [ ] **Phase 5 — NOVA Personal and Office** (Planned)
 - [ ] **Phase 6 — Multi-Agent Intelligence** (Planned)
@@ -87,8 +87,73 @@ Establish the core React + TypeScript frontend, FastAPI + Python backend, NOVA b
 ### Completion Percentage
 **100%** (Phase 1 Foundation complete)
 
-### Next Steps — Phase 2 (NOVA Voice)
-1. Implement push-to-talk and microphone capture with visible active-mic indicator and explicit consent handling.
-2. Add STT (`POST /api/v1/voice/transcribe` with Whisper/provider + browser SpeechRecognition fallback) and TTS (`POST /api/v1/voice/speak` with Edge TTS + browser speechSynthesis fallback).
-3. Wire real Web Audio API amplitude levels into the **NOVA Intelligence Core** waveform strip and add voice interruption, mute, speaking speed, volume, and extensible language selection (English, Tamil, Malayalam, Telugu, Hindi).
-4. Implement optional consent-gated local `"Hey NOVA"` wake-word support with immediate microphone-off control.
+---
+
+## Phase 2 — NOVA Voice
+
+### Objectives
+Deliver natural two-way voice interaction with push-to-talk, live transcription, neural multi-language TTS + browser fallback, silence detection, live Web Audio waveform visualization in NOVA Core, audio interruption (barge-in), explicit voice privacy controls, and consent-gated optional local `"Hey NOVA"` wake-word support.
+
+### Planned & Implemented Features
+- [x] Backend voice service (`edge-tts` neural synthesis + in-memory Gemini multimodal audio STT with zero disk retention)
+- [x] Versioned voice endpoints: `GET /api/v1/voice/config`, `POST /api/v1/voice/transcribe`, `POST /api/v1/voice/speak`, and `DELETE /api/v1/conversations/{id}/messages/{message_id}` for individual transcript deletion
+- [x] Extensible multi-language support: English (US/IN/UK), Tamil (`ta-IN`), Malayalam (`ml-IN`), Telugu (`te-IN`), and Hindi (`hi-IN`) with 15 allowlisted neural voices
+- [x] Live Web Audio API `AnalyserNode` waveform integration directly inside `NovaCore`
+- [x] `useVoiceEngine` hook: push-to-talk (`Alt+V`), Web Audio RMS silence detection auto-stop, real-time browser interim transcription + backend STT, Edge TTS + browser `speechSynthesis` fallback, instant barge-in/interruption, and graceful microphone denial handling
+- [x] Dedicated **NOVA Voice Console** (`VoiceAssistantPage`) with speaking speed, volume, mute, continuous conversation mode, cloud-speech privacy toggle, and explicit consent dialog for optional local `"Hey NOVA"` wake word
+- [x] Persistent top-bar **Microphone Active** indicator + immediate one-click **Mic Off** kill switch and **Stop Audio** button
+- [x] Integrated voice input + per-message **Speak** & **Delete** controls inside AI Chat, Command Centre push-to-talk, and Settings voice panel
+
+### Files Created (Phase 2)
+- `backend/app/services/voice_service.py`
+- `backend/tests/test_voice.py`
+- `frontend/src/hooks/useVoiceEngine.ts`
+- `frontend/src/pages/VoiceAssistantPage.tsx`
+
+### Files Modified (Phase 2)
+- `backend/pyproject.toml`, `backend/requirements.txt` (`edge-tts>=7.0.0,<8.0.0`)
+- `backend/app/core/config.py` (`1.0.0-phase2`, 10 MB request limit for audio)
+- `backend/app/models/schemas.py` (voice preferences & voice API schemas)
+- `backend/app/services/storage.py` (`delete_message` for transcript deletion)
+- `backend/app/main.py`, `backend/app/api/routes.py` (voice endpoints & Voice Engine readiness check)
+- `frontend/src/types/nova.ts`, `frontend/src/services/api.ts`, `frontend/src/utils/navigation.ts`
+- `frontend/src/components/core/NovaCore.tsx` (real Web Audio `audioLevels` bars)
+- `frontend/src/components/layout/Sidebar.tsx`, `frontend/src/App.tsx`
+- `frontend/src/pages/CommandCentrePage.tsx`, `frontend/src/pages/ChatPage.tsx`, `frontend/src/pages/SettingsPage.tsx`
+- `frontend/tests/App.test.tsx`
+
+### Dependencies Added
+- **Backend:** `edge-tts==7.4.2` (plus `aiohttp==3.14.5`)
+
+### Configuration Requirements
+- No extra API key is needed for Edge TTS or browser Web Speech APIs.
+- Cloud audio transcription (`POST /api/v1/voice/transcribe`) reuses the server-side `GEMINI_API_KEY` in `backend/.env` when `voice_cloud_processing_enabled` is enabled.
+
+### Test Results (Phase 2)
+| Suite | Status | Notes |
+| --- | --- | --- |
+| Backend Pytest (`tests/test_api.py` + `tests/test_voice.py`) | **Passed** | 14/14 passed (all 10 Phase 1 + 4 Phase 2 voice, privacy 403 gates, MIME checks, transcript deletion) |
+| Backend Ruff Lint | **Passed** | 0 errors |
+| Live Edge TTS (`POST /api/v1/voice/speak`) | **Passed** | Returned `200 audio/mpeg`, 18,144 bytes, `X-Raw-Audio-Retained: false` |
+| Frontend Vitest (`tests/App.test.tsx`) | **Passed** | 5/5 passed (NovaCore live audio levels, wake-word consent, mic denial error, audio interruption, multi-language selector, Phase 1 regression) |
+| Frontend ESLint & TypeScript + Vite Build | **Passed** | 0 errors, 0 warnings |
+| Physical Microphone Hardware Capture | **Not Tested** | Requires live user microphone hardware in browser tab; Web Audio / MediaRecorder / denial paths tested via mocks & live Edge TTS verified |
+
+### Security & Privacy Checks (Phase 2)
+- [x] Raw audio never written to disk (`X-Raw-Audio-Retained: false`)
+- [x] Disabling `voice_cloud_processing_enabled` deterministically blocks `/api/v1/voice/speak` and `/api/v1/voice/transcribe` (`403 CLOUD_VOICE_DISABLED`)
+- [x] Disabling `voice_enabled` blocks voice endpoints (`403 VOICE_DISABLED`) and removes mic controls from the UI
+- [x] Wake word (`"Hey NOVA"`) defaults to `false` and requires explicit consent confirmation before activating
+- [x] Persistent top-bar microphone indicator and one-click **Mic Off** kill switch wired globally
+- [x] Voice IDs and audio MIME types validated against strict allowlists
+
+### Known Issues
+- Browser Web Speech API (`SpeechRecognition`) availability varies by browser engine (supported in Chromium/Edge; unsupported browsers automatically use MediaRecorder + backend STT when cloud speech is enabled).
+
+### Completion Percentage
+**100%** (Phase 2 NOVA Voice complete)
+
+### Next Steps — Phase 3 (Firebase and NOVA Memory)
+1. Integrate Firebase Authentication (Email/Password + Google sign-in + password reset) with backend Firebase Admin ID token verification and authorized user email allowlist.
+2. Migrate persistence from local SQLite to Cloud Firestore collections with restrictive user-ownership Firestore & Storage security rules verified in Firebase Emulator Suite (while preserving a documented local fallback when Firebase credentials are unconfigured).
+3. Implement **NOVA Memory** (short-term, user-approved long-term, and semantic embedding retrieval) with full Memory Management dashboard (view, search, add, edit, delete across stores, export, disable, temporary conversation mode, and secret/poisoning defenses).

@@ -6,8 +6,8 @@ import json
 import time
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
 
 from app.agents.registry import NOVA_AGENTS
 from app.core.config import ALLOWED_MODEL_IDS, SUPPORTED_GEMINI_MODELS, Settings
@@ -24,13 +24,17 @@ from app.models.schemas import (
     ModelCatalogItem,
     ModelsResponse,
     ReadinessCheck,
+    SpeakRequest,
     SystemReadinessResponse,
+    TranscribeResponse,
     UpdateConversationRequest,
     UserPreferences,
+    VoiceConfigResponse,
 )
 from app.services.attachments import process_attachment
 from app.services.gemini_service import GeminiService, NovaAIError
 from app.services.storage import NovaStorage, utc_now_iso
+from app.services.voice_service import MAX_AUDIO_BYTES, VoiceService
 
 router = APIRouter(prefix="/api/v1", tags=["NOVA API v1"])
 
@@ -45,6 +49,10 @@ def get_storage(request: Request) -> NovaStorage:
 
 def get_gemini(request: Request) -> GeminiService:
     return request.app.state.gemini
+
+
+def get_voice(request: Request) -> VoiceService:
+    return request.app.state.voice
 
 
 def _derive_conversation_title(message: str) -> str:
@@ -85,6 +93,7 @@ async def system_readiness(
 ) -> SystemReadinessResponse:
     storage_ok = storage.ping()
     ai_ok = gemini.is_configured
+    prefs = storage.get_preferences(default_model=settings.nova_default_model)
     active_agents = sum(1 for a in NOVA_AGENTS if a.status == "active")
     total_agents = len(NOVA_AGENTS)
 
@@ -124,6 +133,24 @@ async def system_readiness(
                 else "Missing GEMINI_API_KEY in backend/.env"
             ),
             phase=1,
+        ),
+        ReadinessCheck(
+            key="voice_engine",
+            label="Voice Engine (Phase 2)",
+            status="ready" if prefs.voice_enabled else "offline",
+            display_status=(
+                "Ready (Edge TTS + STT)"
+                if (prefs.voice_enabled and prefs.voice_cloud_processing_enabled)
+                else "Browser Only"
+                if prefs.voice_enabled
+                else "Disabled"
+            ),
+            detail=(
+                f"Language: {prefs.voice_language} · Voice: {prefs.voice_id} · Zero audio retention"
+                if prefs.voice_enabled
+                else "Voice features disabled by user in Settings"
+            ),
+            phase=2,
         ),
         ReadinessCheck(
             key="memory",
@@ -327,6 +354,128 @@ async def delete_conversation(
         metadata={"conversation_id": conversation_id},
     )
     return {"deleted": True, "conversation_id": conversation_id}
+
+
+@router.delete("/conversations/{conversation_id}/messages/{message_id}")
+async def delete_message(
+    conversation_id: str,
+    message_id: str,
+    storage: NovaStorage = Depends(get_storage),
+) -> dict[str, bool | str]:
+    deleted = storage.delete_message(conversation_id, message_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "MESSAGE_NOT_FOUND", "message": "Transcript message not found."},
+        )
+    storage.log_activity(
+        action="message.deleted",
+        detail=f"Deleted transcript message {message_id}",
+        metadata={"conversation_id": conversation_id, "message_id": message_id},
+    )
+    return {"deleted": True, "conversation_id": conversation_id, "message_id": message_id}
+
+
+@router.get("/voice/config", response_model=VoiceConfigResponse)
+async def voice_config(
+    storage: NovaStorage = Depends(get_storage),
+    gemini: GeminiService = Depends(get_gemini),
+    voice: VoiceService = Depends(get_voice),
+    settings: Settings = Depends(get_app_settings),
+) -> VoiceConfigResponse:
+    prefs = storage.get_preferences(default_model=settings.nova_default_model)
+    return voice.get_config(ai_configured=gemini.is_configured, prefs=prefs)
+
+
+@router.post("/voice/transcribe", response_model=TranscribeResponse)
+async def voice_transcribe(
+    audio: UploadFile = File(...),
+    language: str | None = Form(default=None),
+    storage: NovaStorage = Depends(get_storage),
+    gemini: GeminiService = Depends(get_gemini),
+    voice: VoiceService = Depends(get_voice),
+    settings: Settings = Depends(get_app_settings),
+) -> TranscribeResponse:
+    prefs = storage.get_preferences(default_model=settings.nova_default_model)
+    audio_bytes = await audio.read(MAX_AUDIO_BYTES + 1)
+    try:
+        result = await voice.transcribe_audio(
+            audio_bytes=audio_bytes,
+            mime_type=audio.content_type or "audio/webm",
+            language=language,
+            prefs=prefs,
+            gemini=gemini,
+        )
+    except NovaAIError as err:
+        storage.log_activity(
+            action="voice.transcribe_error",
+            detail=f"Voice transcription failed ({err.code})",
+            status="blocked" if err.status_code == 403 else "error",
+            metadata={"error_code": err.code, "raw_audio_retained": False},
+        )
+        raise HTTPException(
+            status_code=err.status_code,
+            detail={"code": err.code, "message": err.message, "setup_hint": err.setup_hint},
+        ) from err
+
+    storage.log_activity(
+        action="voice.transcribed",
+        detail=f"Transcribed audio in {result.language} via {result.provider} (no audio retained)",
+        status="success",
+        metadata={
+            "language": result.language,
+            "duration_ms": result.duration_ms,
+            "raw_audio_retained": False,
+        },
+    )
+    return result
+
+
+@router.post("/voice/speak")
+async def voice_speak(
+    payload: SpeakRequest,
+    storage: NovaStorage = Depends(get_storage),
+    voice: VoiceService = Depends(get_voice),
+    settings: Settings = Depends(get_app_settings),
+) -> Response:
+    prefs = storage.get_preferences(default_model=settings.nova_default_model)
+    try:
+        audio_bytes, selected_voice = await voice.synthesize_speech(
+            text=payload.text,
+            prefs=prefs,
+            voice_id=payload.voice_id,
+            language=payload.language,
+            rate=payload.rate,
+        )
+    except NovaAIError as err:
+        storage.log_activity(
+            action="voice.speak_error",
+            detail=f"Voice synthesis failed ({err.code})",
+            status="blocked" if err.status_code == 403 else "error",
+            metadata={"error_code": err.code},
+        )
+        raise HTTPException(
+            status_code=err.status_code,
+            detail={"code": err.code, "message": err.message},
+        ) from err
+
+    storage.log_activity(
+        action="voice.synthesized",
+        detail=f"Synthesised speech via Edge TTS ({selected_voice})",
+        status="success",
+        metadata={"voice_id": selected_voice, "bytes": len(audio_bytes)},
+    )
+    return Response(
+        content=audio_bytes,
+        media_type="audio/mpeg",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Voice-Provider": "edge-tts",
+            "X-Voice-Id": selected_voice,
+            "X-Voice-Processing": "external",
+            "X-Raw-Audio-Retained": "false",
+        },
+    )
 
 
 @router.post("/attachments/preview", response_model=AttachmentContext)
