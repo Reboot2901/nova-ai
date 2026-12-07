@@ -105,7 +105,7 @@ class Settings(BaseSettings):
         default="development", alias="NOVA_ENV"
     )
     nova_app_name: str = Field(default="NOVA AI", alias="NOVA_APP_NAME")
-    nova_version: str = Field(default="1.0.0-phase3", alias="NOVA_VERSION")
+    nova_version: str = Field(default="1.0.0-phase4", alias="NOVA_VERSION")
     nova_host: str = Field(default="127.0.0.1", alias="NOVA_HOST")
     nova_port: int = Field(default=8000, alias="NOVA_PORT")
     nova_log_level: str = Field(default="INFO", alias="NOVA_LOG_LEVEL")
@@ -140,7 +140,10 @@ class Settings(BaseSettings):
     firestore_emulator_host: str | None = Field(default=None, alias="FIRESTORE_EMULATOR_HOST")
     nova_auth_required: bool = Field(default=False, alias="NOVA_AUTH_REQUIRED")
     nova_allowed_user_emails: str = Field(default="", alias="NOVA_ALLOWED_USER_EMAILS")
-    nova_companion_url: str | None = Field(default=None, alias="NOVA_COMPANION_URL")
+    nova_companion_url: str | None = Field(
+        default="http://127.0.0.1:8765", alias="NOVA_COMPANION_URL"
+    )
+    nova_companion_token: str | None = Field(default=None, alias="NOVA_COMPANION_TOKEN")
 
     @property
     def allowed_origins_list(self) -> list[str]:

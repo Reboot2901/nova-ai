@@ -158,6 +158,49 @@ export const novaApi = {
       method: 'DELETE',
     }),
   exportMemories: () => requestJson<MemoryExportResponse>('/api/v1/memory/export'),
+  getSystemStatus: () => requestJson<unknown>('/api/v1/system/status'),
+  disconnectCompanion: () =>
+    requestJson<{ connected: boolean; disconnected_by_user: boolean }>(
+      '/api/v1/system/companion/disconnect',
+      { method: 'POST' },
+    ),
+  connectCompanion: () =>
+    requestJson<{ connected: boolean; disconnected_by_user: boolean }>(
+      '/api/v1/system/companion/connect',
+      { method: 'POST' },
+    ),
+  launchSystemApp: (appId: string, dryRun = false) =>
+    requestJson<{ launched: boolean; app_id: string; label: string }>('/api/v1/system/apps/launch', {
+      method: 'POST',
+      body: JSON.stringify({ app_id: appId, dry_run: dryRun }),
+    }),
+  searchSystemFiles: (query: string, rootPath?: string) =>
+    requestJson<{
+      query: string;
+      scanned: number;
+      matches: Array<{ name: string; path: string; is_dir: boolean; size_bytes: number }>;
+    }>('/api/v1/system/files/search', {
+      method: 'POST',
+      body: JSON.stringify({ query, root_path: rootPath }),
+    }),
+  detectSystemDuplicates: (path: string) =>
+    requestJson<{
+      folder: string;
+      scanned_files: number;
+      duplicate_groups: Array<{ sha256: string; size_bytes: number; files: string[] }>;
+    }>('/api/v1/system/files/duplicates', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
+  runSystemDiagnostics: () =>
+    requestJson<{
+      findings: Array<{
+        severity: string;
+        category: string;
+        summary: string;
+        recommendation: string;
+      }>;
+    }>('/api/v1/system/diagnostics'),
   deleteMessage: (conversationId: string, messageId: string) =>
     requestJson<{ deleted: boolean; conversation_id: string; message_id: string }>(
       `/api/v1/conversations/${conversationId}/messages/${messageId}`,

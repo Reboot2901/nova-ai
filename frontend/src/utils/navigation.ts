@@ -198,13 +198,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: 'System',
     group: 'Governance',
     phase: 4,
-    activeInPhase1: false,
+    activeInPhase1: true,
     description: 'NOVA System Windows 11 desktop companion for real psutil telemetry and allowlisted control.',
-    plannedHighlights: [
-      'Loopback-only authenticated Windows companion (never publicly exposed)',
-      'Real CPU, RAM, disk, battery, network, uptime, and process telemetry',
-      'Allowlisted application launching and sandboxed directory search',
-    ],
+    plannedHighlights: [],
     suggestedPrompt: 'What diagnostics help identify why a Windows 11 laptop is running slowly?',
   },
   {

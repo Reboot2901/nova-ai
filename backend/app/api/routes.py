@@ -133,6 +133,7 @@ async def auth_status(
 
 @router.get("/system/readiness", response_model=SystemReadinessResponse)
 async def system_readiness(
+    request: Request,
     settings: Settings = Depends(get_app_settings),
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
@@ -142,6 +143,8 @@ async def system_readiness(
     ai_ok = gemini.is_configured
     prefs = storage.get_preferences(default_model=settings.nova_default_model)
     mem_count = storage.count_memories() if storage_ok else 0
+    companion = request.app.state.companion
+    companion_ok = await companion.ping()
     active_agents = sum(1 for a in NOVA_AGENTS if a.status == "active")
     total_agents = len(NOVA_AGENTS)
 
@@ -253,10 +256,22 @@ async def system_readiness(
         ),
         ReadinessCheck(
             key="system_companion",
-            label="System Companion",
-            status="offline",
-            display_status="Offline (Phase 4)",
-            detail="Windows desktop companion service is scheduled for Phase 4",
+            label="System Companion (Phase 4)",
+            status="connected" if companion_ok else "offline",
+            display_status=(
+                "Connected"
+                if companion_ok
+                else "Disconnected"
+                if companion.is_disconnected
+                else "Offline"
+            ),
+            detail=(
+                f"Loopback Windows companion active on {companion.base_url}"
+                if companion_ok
+                else "Disconnected by user in System Monitor"
+                if companion.is_disconnected
+                else "Start scripts/start-companion.ps1 for live Windows telemetry"
+            ),
             phase=4,
         ),
         ReadinessCheck(

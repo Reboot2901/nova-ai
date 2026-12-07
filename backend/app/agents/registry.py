@@ -82,7 +82,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
             "Interfaces with the loopback Windows desktop companion for real telemetry, "
             "allowlisted app launching, and sandboxed file queries."
         ),
-        status="planned",
+        status="active",
         phase=4,
         permission_tier="sensitive",
         allowed_tools=["telemetry_read", "allowlisted_app_launch", "sandboxed_file_search"],

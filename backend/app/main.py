@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import router as api_v1_router
+from app.api.system_routes import router as system_router
 from app.core.config import Settings, get_settings
 from app.security.auth import AuthService
 from app.security.logging import configure_logging
@@ -23,6 +24,7 @@ from app.security.middleware import (
 from app.services.gemini_service import GeminiService
 from app.services.memory_service import MemoryService
 from app.services.storage import NovaStorage
+from app.services.system_companion import SystemCompanionService
 from app.services.voice_service import VoiceService
 
 logger = logging.getLogger(__name__)
@@ -36,6 +38,7 @@ def create_app(
     voice: VoiceService | None = None,
     auth: AuthService | None = None,
     memory: MemoryService | None = None,
+    companion: SystemCompanionService | None = None,
 ) -> FastAPI:
     """Create and configure the NOVA AI FastAPI application."""
     resolved_settings = settings or get_settings()
@@ -48,6 +51,7 @@ def create_app(
     resolved_memory = memory or MemoryService(
         resolved_gemini, embedding_model=resolved_settings.nova_embedding_model
     )
+    resolved_companion = companion or SystemCompanionService(resolved_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -88,6 +92,7 @@ def create_app(
     app.state.voice = resolved_voice
     app.state.auth = resolved_auth
     app.state.memory = resolved_memory
+    app.state.companion = resolved_companion
     app.state.started_at = time.monotonic()
 
     # Security middlewares (order matters: CORS wraps responses cleanly)
@@ -151,6 +156,7 @@ def create_app(
         )
 
     app.include_router(api_v1_router)
+    app.include_router(system_router)
     return app
 
 

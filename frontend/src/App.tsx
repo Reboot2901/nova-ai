@@ -31,6 +31,7 @@ import { CommandCentrePage } from './pages/CommandCentrePage';
 import { ChatPage } from './pages/ChatPage';
 import { VoiceAssistantPage } from './pages/VoiceAssistantPage';
 import { MemoryPage } from './pages/MemoryPage';
+import { SystemMonitorPage } from './pages/SystemMonitorPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { SecurityPage } from './pages/SecurityPage';
@@ -555,6 +556,10 @@ function NovaAppContent() {
               }}
               onActivityChanged={refreshActivity}
             />
+          )}
+
+          {activeModule === 'system-monitor' && (
+            <SystemMonitorPage onActivityChanged={refreshActivity} />
           )}
 
           {activeModule === 'ai-agents' && <AgentsPage agentsData={agentsData} />}
