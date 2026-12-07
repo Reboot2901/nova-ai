@@ -104,15 +104,15 @@ class NovaStorage:
 
     # --- Preferences ---
 
-    def get_preferences(self) -> UserPreferences:
+    def get_preferences(self, default_model: str | None = None) -> UserPreferences:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT payload_json FROM preferences WHERE id = 1;").fetchone()
             if not row:
-                return UserPreferences()
+                return UserPreferences(preferred_model=default_model or "gemini-3.8-flash")
             try:
                 return UserPreferences.model_validate_json(row["payload_json"])
             except Exception:
-                return UserPreferences()
+                return UserPreferences(preferred_model=default_model or "gemini-3.8-flash")
 
     def save_preferences(self, prefs: UserPreferences) -> UserPreferences:
         now = utc_now_iso()

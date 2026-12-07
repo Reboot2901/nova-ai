@@ -214,8 +214,11 @@ async def list_agents() -> AgentsResponse:
 
 
 @router.get("/preferences", response_model=UserPreferences)
-async def get_preferences(storage: NovaStorage = Depends(get_storage)) -> UserPreferences:
-    return storage.get_preferences()
+async def get_preferences(
+    storage: NovaStorage = Depends(get_storage),
+    settings: Settings = Depends(get_app_settings),
+) -> UserPreferences:
+    return storage.get_preferences(default_model=settings.nova_default_model)
 
 
 @router.put("/preferences", response_model=UserPreferences)
@@ -251,7 +254,7 @@ async def create_conversation(
     storage: NovaStorage = Depends(get_storage),
     settings: Settings = Depends(get_app_settings),
 ) -> ConversationSummary:
-    prefs = storage.get_preferences()
+    prefs = storage.get_preferences(default_model=settings.nova_default_model)
     model = (
         payload.model
         if payload.model in ALLOWED_MODEL_IDS
@@ -349,8 +352,9 @@ async def chat_completion(
     payload: ChatRequest,
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    settings: Settings = Depends(get_app_settings),
 ) -> ChatResponse:
-    prefs = storage.get_preferences()
+    prefs = storage.get_preferences(default_model=settings.nova_default_model)
     model = gemini.resolve_model(payload.model, prefs)
 
     if payload.conversation_id:
@@ -436,8 +440,9 @@ async def chat_stream(
     request: Request,
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    settings: Settings = Depends(get_app_settings),
 ) -> StreamingResponse:
-    prefs = storage.get_preferences()
+    prefs = storage.get_preferences(default_model=settings.nova_default_model)
     model = gemini.resolve_model(payload.model, prefs)
 
     if payload.conversation_id:
@@ -572,6 +577,7 @@ async def regenerate_last_response(
     model: str | None = Query(default=None, max_length=80),
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    settings: Settings = Depends(get_app_settings),
 ) -> StreamingResponse:
     conv = storage.get_conversation(conversation_id)
     if not conv:
@@ -592,7 +598,7 @@ async def regenerate_last_response(
     refreshed = storage.get_conversation(conversation_id)
     assert refreshed is not None
 
-    prefs = storage.get_preferences()
+    prefs = storage.get_preferences(default_model=settings.nova_default_model)
     resolved_model = gemini.resolve_model(model or refreshed.model, prefs)
 
     async def event_generator() -> AsyncIterator[str]:

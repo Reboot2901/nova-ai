@@ -1,42 +1,71 @@
-"""Phase 1 security middlewares: headers, payload size limit, and rate limiting."""
+"""Phase 1 pure-ASGI security middlewares: headers, payload size limit, and rate limiting.
+
+Using pure ASGI middlewares (instead of Starlette's BaseHTTPMiddleware) ensures
+zero buffering or deadlocks on Server-Sent Events (SSE) StreamingResponses.
+"""
+
+from __future__ import annotations
 
 import time
 from collections import defaultdict, deque
 
-from fastapi import Request
 from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    """Attach baseline defensive HTTP security headers."""
+class SecurityHeadersMiddleware:
+    """Attach baseline defensive HTTP security headers without buffering streams."""
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault(
-            "Permissions-Policy",
-            "camera=(), microphone=(), geolocation=()",
-        )
-        return response
+    HEADERS: tuple[tuple[bytes, bytes], ...] = (
+        (b"x-content-type-options", b"nosniff"),
+        (b"x-frame-options", b"DENY"),
+        (b"referrer-policy", b"no-referrer"),
+        (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+    )
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                existing = {k.lower() for k, _ in headers}
+                for key, val in self.HEADERS:
+                    if key not in existing:
+                        headers.append((key, val))
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
-class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
+class RequestSizeLimitMiddleware:
     """Reject HTTP requests whose Content-Length exceeds configured limit."""
 
-    def __init__(self, app, max_bytes: int = 5_242_880) -> None:
-        super().__init__(app)
+    def __init__(self, app: ASGIApp, max_bytes: int = 5_242_880) -> None:
+        self.app = app
         self.max_bytes = max_bytes
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        content_length = request.headers.get("content-length")
-        if content_length:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        content_length: str | None = None
+        for key, val in scope.get("headers", []):
+            if key.lower() == b"content-length":
+                content_length = val.decode("latin-1")
+                break
+
+        if content_length is not None:
             try:
                 if int(content_length) > self.max_bytes:
-                    return JSONResponse(
+                    response = JSONResponse(
                         status_code=413,
                         content={
                             "error": {
@@ -48,8 +77,10 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                             }
                         },
                     )
+                    await response(scope, receive, send)
+                    return
             except ValueError:
-                return JSONResponse(
+                response = JSONResponse(
                     status_code=400,
                     content={
                         "error": {
@@ -58,24 +89,35 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                         }
                     },
                 )
-        return await call_next(request)
+                await response(scope, receive, send)
+                return
+
+        await self.app(scope, receive, send)
 
 
-class SlidingWindowRateLimitMiddleware(BaseHTTPMiddleware):
+class SlidingWindowRateLimitMiddleware:
     """In-memory sliding-window per-IP rate limiter for Phase 1 local API."""
 
     EXEMPT_PATHS = {"/api/v1/health", "/docs", "/openapi.json", "/redoc"}
 
-    def __init__(self, app, requests_per_minute: int = 60) -> None:
-        super().__init__(app)
+    def __init__(self, app: ASGIApp, requests_per_minute: int = 60) -> None:
+        self.app = app
         self.requests_per_minute = max(1, requests_per_minute)
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if request.url.path in self.EXEMPT_PATHS or request.method == "OPTIONS":
-            return await call_next(request)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-        client_ip = request.client.host if request.client else "unknown"
+        path = scope.get("path", "")
+        method = scope.get("method", "GET")
+        if path in self.EXEMPT_PATHS or method == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+
+        client = scope.get("client")
+        client_ip = client[0] if client else "unknown"
         now = time.monotonic()
         window_start = now - 60.0
         bucket = self._hits[client_ip]
@@ -85,7 +127,7 @@ class SlidingWindowRateLimitMiddleware(BaseHTTPMiddleware):
 
         if len(bucket) >= self.requests_per_minute:
             retry_after = max(1, int(60 - (now - bucket[0])))
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=429,
                 headers={"Retry-After": str(retry_after)},
                 content={
@@ -96,6 +138,8 @@ class SlidingWindowRateLimitMiddleware(BaseHTTPMiddleware):
                     }
                 },
             )
+            await response(scope, receive, send)
+            return
 
         bucket.append(now)
-        return await call_next(request)
+        await self.app(scope, receive, send)

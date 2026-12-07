@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -149,7 +150,12 @@ class GeminiService:
                 ),
             )
         if self._client is None or self._client_key != api_key:
-            self._client = genai.Client(api_key=api_key)
+            self._client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(
+                    timeout=self.settings.nova_request_timeout_seconds * 1000
+                ),
+            )
             self._client_key = api_key
         return self._client
 
@@ -219,6 +225,15 @@ class GeminiService:
                         "Switch to `gemini-3.8-flash` in the model selector."
                     ),
                 )
+            if code_num in (503, 504) or "unavailable" in lowered or "overloaded" in lowered:
+                return NovaAIError(
+                    code="AI_PROVIDER_OVERLOADED",
+                    status_code=503,
+                    message=(
+                        "The selected Gemini model is temporarily overloaded (503). "
+                        "Please retry in a moment or switch to Gemini 3.6 Flash / 3.5 Flash-Lite."
+                    ),
+                )
             return NovaAIError(
                 code="AI_PROVIDER_ERROR",
                 status_code=502,
@@ -245,20 +260,29 @@ class GeminiService:
         config = self._build_config(prefs)
 
         start = time.perf_counter()
-        try:
-            response = await asyncio.wait_for(
-                client.aio.models.generate_content(
-                    model=resolved_model,
-                    contents=contents,
-                    config=config,
-                ),
-                timeout=self.settings.nova_request_timeout_seconds,
-            )
-        except Exception as exc:
-            raise self._classify_provider_error(exc) from exc
+        response = None
+        for attempt in range(2):
+            try:
+                response = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        client.models.generate_content,
+                        model=resolved_model,
+                        contents=contents,
+                        config=config,
+                    ),
+                    timeout=self.settings.nova_request_timeout_seconds,
+                )
+                break
+            except genai_errors.APIError as exc:
+                if getattr(exc, "code", None) in (503, 504) and attempt < 1:
+                    await asyncio.sleep(1.0)
+                    continue
+                raise self._classify_provider_error(exc) from exc
+            except Exception as exc:
+                raise self._classify_provider_error(exc) from exc
 
         elapsed_ms = int((time.perf_counter() - start) * 1000)
-        text = (response.text or "").strip()
+        text = ((response.text if response else None) or "").strip()
         if not text:
             text = "I received an empty response from the model. Please try rephrasing your prompt."
         return GenerationResult(
@@ -275,28 +299,71 @@ class GeminiService:
         prefs: UserPreferences,
         model: str | None = None,
     ) -> AsyncIterator[tuple[str, dict[str, int] | None]]:
-        """Yield incremental text chunks and final token usage metadata via `google-genai`."""
+        """Yield incremental text chunks and token usage via threaded `google-genai` stream."""
         client = self._get_client()
         resolved_model = self.resolve_model(model, prefs)
         contents = build_contents_from_history(history)
         config = self._build_config(prefs)
+        loop = asyncio.get_running_loop()
 
-        last_usage: dict[str, int] | None = None
-        try:
-            stream = await asyncio.wait_for(
-                client.aio.models.generate_content_stream(
-                    model=resolved_model,
-                    contents=contents,
-                    config=config,
-                ),
-                timeout=self.settings.nova_request_timeout_seconds,
-            )
-            async for chunk in stream:
-                usage = self._extract_usage(chunk)
-                if usage:
-                    last_usage = usage
-                delta = getattr(chunk, "text", None)
-                if delta:
-                    yield delta, last_usage
-        except Exception as exc:
-            raise self._classify_provider_error(exc) from exc
+        for attempt in range(2):
+            queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
+            cancel_event = threading.Event()
+            yielded_any = False
+
+            def _worker(
+                q: asyncio.Queue[tuple[str, object]] = queue,
+                stop: threading.Event = cancel_event,
+            ) -> None:
+                last_usage: dict[str, int] | None = None
+                try:
+                    stream = client.models.generate_content_stream(
+                        model=resolved_model,
+                        contents=contents,
+                        config=config,
+                    )
+                    for chunk in stream:
+                        if stop.is_set():
+                            break
+                        usage = self._extract_usage(chunk)
+                        if usage:
+                            last_usage = usage
+                        delta = getattr(chunk, "text", None)
+                        if delta:
+                            loop.call_soon_threadsafe(q.put_nowait, ("chunk", (delta, last_usage)))
+                    loop.call_soon_threadsafe(q.put_nowait, ("done", None))
+                except Exception as worker_exc:
+                    loop.call_soon_threadsafe(q.put_nowait, ("error", worker_exc))
+
+            worker = threading.Thread(target=_worker, daemon=True)
+            worker.start()
+
+            try:
+                while True:
+                    kind, payload = await asyncio.wait_for(
+                        queue.get(),
+                        timeout=self.settings.nova_request_timeout_seconds,
+                    )
+                    if kind == "chunk":
+                        delta, usage = payload  # type: ignore[misc]
+                        yielded_any = True
+                        yield delta, usage
+                    elif kind == "done":
+                        return
+                    elif kind == "error":
+                        exc = payload  # type: ignore[assignment]
+                        assert isinstance(exc, Exception)
+                        if (
+                            not yielded_any
+                            and isinstance(exc, genai_errors.APIError)
+                            and getattr(exc, "code", None) in (503, 504)
+                            and attempt < 1
+                        ):
+                            await asyncio.sleep(1.0)
+                            break
+                        raise self._classify_provider_error(exc) from exc
+            except TimeoutError as exc:
+                cancel_event.set()
+                raise self._classify_provider_error(exc) from exc
+            finally:
+                cancel_event.set()

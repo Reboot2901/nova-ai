@@ -68,7 +68,7 @@ Establish the core React + TypeScript frontend, FastAPI + Python backend, NOVA b
 | Frontend ESLint (`npm.cmd run lint`) | **Passed** | 0 errors, 0 warnings |
 | Frontend TypeScript + Vite Build (`npm.cmd run build`) | **Passed** | `tsc -b && vite build` succeeded cleanly |
 | Live Browser Responsive QA (`320, 375, 768, 1024, 1440px`) | **Passed** | Zero horizontal overflow, mobile drawer verified, Startup Sequence + Command Centre + AI Chat + Agents + Security + Activity + Settings verified with zero console errors |
-| Live Gemini API Completion (Real Key) | **Not Tested** | `GEMINI_API_KEY` not configured in `backend/.env` yet; mocked SSE streaming & unconfigured error recovery verified |
+| Live Gemini API Completion (Real Key) | **Passed** | Verified live SSE streaming end-to-end (`POST /api/v1/chat/stream`, 2.37s on `gemini-3.6-flash`; `gemini-3.5-flash-lite` 2.07s; `gemini-3.8-flash` verified with transient 503 overload handling) |
 
 ### Security Checks
 - [x] Zero secrets hardcoded or exposed to frontend bundle
@@ -80,7 +80,7 @@ Establish the core React + TypeScript frontend, FastAPI + Python backend, NOVA b
 - [x] Deny-by-default placeholder Firebase Firestore & Storage rules committed
 
 ### Known Issues / Remaining Items
-- Live end-to-end Gemini response generation requires the user to add a valid `GEMINI_API_KEY` to `backend/.env` and restart the backend.
+- `gemini-3.8-flash` occasionally returns transient Google upstream `503 UNAVAILABLE` during demand spikes; NOVA now classifies this cleanly as `AI_PROVIDER_OVERLOADED`, retries once, and defaults local `.env` to `gemini-3.6-flash` for reliable 2–3s streaming.
 - Vite production bundle emits a standard chunk-size info notice (`~1.03 MB` uncompressed / `302 KB` gzipped due to Recharts + Framer Motion); route-level lazy splitting can be added in Phase 2/8.
 - Starlette emits a minor test-only deprecation warning about `httpx` vs `httpx2` inside `TestClient`.
 

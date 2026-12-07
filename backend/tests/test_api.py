@@ -78,6 +78,7 @@ def make_test_client(
     tmp_path: Path, *, configured: bool = True, rate_limit: int = 120
 ) -> TestClient:
     settings = Settings(
+        _env_file=None,
         NOVA_ENV="test",
         NOVA_SQLITE_PATH=str(tmp_path / "test_nova.db"),
         NOVA_RATE_LIMIT_PER_MINUTE=rate_limit,
