@@ -32,6 +32,9 @@ import { ChatPage } from './pages/ChatPage';
 import { VoiceAssistantPage } from './pages/VoiceAssistantPage';
 import { MemoryPage } from './pages/MemoryPage';
 import { SystemMonitorPage } from './pages/SystemMonitorPage';
+import { MyDayPage } from './pages/MyDayPage';
+import { TasksPage } from './pages/TasksPage';
+import { OfficePage } from './pages/OfficePage';
 import { AgentsPage } from './pages/AgentsPage';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { SecurityPage } from './pages/SecurityPage';
@@ -557,6 +560,11 @@ function NovaAppContent() {
               onActivityChanged={refreshActivity}
             />
           )}
+
+          {activeModule === 'my-day' && <MyDayPage onNavigate={setActiveModule} />}
+          {activeModule === 'tasks-reminders' && <TasksPage timezone={preferences.timezone} />}
+          {activeModule === 'calendar' && <OfficePage mode="calendar" />}
+          {activeModule === 'email' && <OfficePage mode="email" />}
 
           {activeModule === 'system-monitor' && (
             <SystemMonitorPage onActivityChanged={refreshActivity} />

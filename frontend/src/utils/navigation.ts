@@ -52,13 +52,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: 'My Day',
     group: 'Productivity',
     phase: 5,
-    activeInPhase1: false,
+    activeInPhase1: true,
     description: 'Morning briefings, daily agenda, priority tasks, goals, and end-of-day reflections.',
-    plannedHighlights: [
-      'Genuine daily agenda synthesised from Tasks, Reminders, and Calendar',
-      'Configurable work hours, study schedules, and briefing cadence',
-      'Weekly productivity summaries and tomorrow previews',
-    ],
+    plannedHighlights: [],
     suggestedPrompt: 'Help me structure a realistic daily schedule for work and study.',
   },
   {
@@ -67,13 +63,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: 'Tasks',
     group: 'Productivity',
     phase: 5,
-    activeInPhase1: false,
+    activeInPhase1: true,
     description: 'Persistent task tracker with priorities, subtasks, recurring items, and timezone-aware reminders.',
-    plannedHighlights: [
-      'Natural-language task creation with explicit local timezone resolution',
-      'Subtasks, categories, priorities, overdue indicators, and recurring schedules',
-      'Persistent Firestore synchronisation in Phase 5',
-    ],
+    plannedHighlights: [],
     suggestedPrompt: 'Help me break a complex software project into prioritised milestones.',
   },
   {
@@ -82,13 +74,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: 'Calendar',
     group: 'Productivity',
     phase: 5,
-    activeInPhase1: false,
+    activeInPhase1: true,
     description: 'Authorised Google Calendar synchronisation, conflict detection, and approval-gated scheduling.',
-    plannedHighlights: [
-      'Official Google Calendar API with least-privilege OAuth scopes',
-      'Availability checks, conflict detection, and daily meeting summaries',
-      'Mandatory human approval before creating, moving, or deleting external events',
-    ],
+    plannedHighlights: [],
     suggestedPrompt: 'What OAuth scopes are needed for least-privilege Google Calendar integration?',
   },
   {
@@ -97,13 +85,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: 'Email',
     group: 'Productivity',
     phase: 5,
-    activeInPhase1: false,
+    activeInPhase1: true,
     description: 'Authorised Gmail triage, unread digests, deadline extraction, and approval-gated replies.',
-    plannedHighlights: [
-      'Summarise unread emails and extract deadlines safely',
-      'Prompt-injection isolation treating all email bodies as untrusted data',
-      'Explicit human approval required before sending, forwarding, or deleting mail',
-    ],
+    plannedHighlights: [],
     suggestedPrompt: 'Draft a concise, professional follow-up email for a project status update.',
   },
   {

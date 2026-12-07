@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.personal_office_routes import router as personal_office_router
 from app.api.routes import router as api_v1_router
 from app.api.system_routes import router as system_router
 from app.core.config import Settings, get_settings
@@ -23,6 +24,7 @@ from app.security.middleware import (
 )
 from app.services.gemini_service import GeminiService
 from app.services.memory_service import MemoryService
+from app.services.personal_store import PersonalOfficeStore
 from app.services.storage import NovaStorage
 from app.services.system_companion import SystemCompanionService
 from app.services.voice_service import VoiceService
@@ -52,6 +54,7 @@ def create_app(
         resolved_gemini, embedding_model=resolved_settings.nova_embedding_model
     )
     resolved_companion = companion or SystemCompanionService(resolved_settings)
+    resolved_personal = PersonalOfficeStore(resolved_settings.resolved_sqlite_path)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -93,6 +96,7 @@ def create_app(
     app.state.auth = resolved_auth
     app.state.memory = resolved_memory
     app.state.companion = resolved_companion
+    app.state.personal = resolved_personal
     app.state.started_at = time.monotonic()
 
     # Security middlewares (order matters: CORS wraps responses cleanly)
@@ -157,6 +161,7 @@ def create_app(
 
     app.include_router(api_v1_router)
     app.include_router(system_router)
+    app.include_router(personal_office_router)
     return app
 
 

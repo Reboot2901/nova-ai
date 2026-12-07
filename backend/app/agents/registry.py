@@ -25,7 +25,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
         description=(
             "Manages My Day briefings, routines, tasks, reminders, and personal priorities."
         ),
-        status="planned",
+        status="active",
         phase=5,
         permission_tier="standard",
         allowed_tools=["tasks_crud", "reminders_crud", "briefing_builder"],
@@ -112,7 +112,7 @@ NOVA_AGENTS: tuple[AgentDefinition, ...] = (
             "Authorised Google Calendar, Gmail, and Google Drive summaries and approval-gated "
             "drafts and scheduling."
         ),
-        status="planned",
+        status="active",
         phase=5,
         permission_tier="sensitive",
         allowed_tools=["calendar_read", "gmail_read", "gmail_draft", "drive_search"],

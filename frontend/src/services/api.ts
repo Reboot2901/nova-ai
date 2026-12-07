@@ -201,6 +201,69 @@ export const novaApi = {
         recommendation: string;
       }>;
     }>('/api/v1/system/diagnostics'),
+  // Phase 5 — Personal & Office
+  listTasks: (q?: string, status?: string) => {
+    const p = new URLSearchParams();
+    if (q) p.set('q', q);
+    if (status) p.set('status', status);
+    return requestJson<{
+      total: number;
+      items: Array<{
+        id: string;
+        title: string;
+        description: string;
+        priority: 'low' | 'medium' | 'high' | 'critical';
+        category: string;
+        due_at: string | null;
+        recurrence: string;
+        completed: boolean;
+        is_overdue: boolean;
+      }>;
+    }>(`/api/v1/tasks${p.toString() ? `?${p.toString()}` : ''}`);
+  },
+  parseAndCreateTask: (text: string) =>
+    requestJson('/api/v1/tasks/parse', { method: 'POST', body: JSON.stringify({ text }) }),
+  updateTask: (id: string, patch: Record<string, unknown>) =>
+    requestJson(`/api/v1/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteTask: (id: string) => requestJson(`/api/v1/tasks/${id}`, { method: 'DELETE' }),
+  listReminders: () =>
+    requestJson<{
+      total: number;
+      items: Array<{ id: string; title: string; remind_at: string; timezone: string; status: string }>;
+    }>('/api/v1/reminders'),
+  createReminder: (payload: { title: string; remind_at: string; timezone: string }) =>
+    requestJson('/api/v1/reminders', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteReminder: (id: string) => requestJson(`/api/v1/reminders/${id}`, { method: 'DELETE' }),
+  getMyDayBriefing: () => requestJson('/api/v1/my-day/briefing'),
+  saveReflection: (payload: { wins: string; blockers: string; tomorrow_focus: string }) =>
+    requestJson('/api/v1/my-day/reflection', { method: 'PUT', body: JSON.stringify(payload) }),
+  getIntegrations: () =>
+    requestJson<{
+      items: Array<{
+        id: string;
+        name: string;
+        status: string;
+        scopes: string[];
+        scope_explanation: string;
+        oauth_url: string | null;
+      }>;
+    }>('/api/v1/integrations'),
+  disconnectIntegration: (providerId: string) =>
+    requestJson(`/api/v1/integrations/${providerId}/disconnect`, { method: 'POST' }),
+  getOfficeCalendar: () =>
+    requestJson<{ proposals: Array<{ id: string; kind: string; title: string; status: string; payload: Record<string, unknown> }>; drafts: never[] }>(
+      '/api/v1/office/calendar',
+    ),
+  getOfficeEmail: () =>
+    requestJson<{ drafts: Array<{ id: string; kind: string; title: string; status: string; payload: Record<string, unknown> }>; proposals: never[] }>(
+      '/api/v1/office/email',
+    ),
+  proposeCalendarEvent: (payload: { title: string; start_iso: string; end_iso: string }) =>
+    requestJson('/api/v1/office/calendar/propose', { method: 'POST', body: JSON.stringify(payload) }),
+  createEmailDraft: (payload: { to: string; subject: string; body: string }) =>
+    requestJson('/api/v1/office/email/draft', { method: 'POST', body: JSON.stringify(payload) }),
+  decideOfficeProposal: (id: string, decision: 'approved' | 'rejected') =>
+    requestJson(`/api/v1/office/proposals/${id}/decision?decision=${decision}`, { method: 'POST' }),
   deleteMessage: (conversationId: string, messageId: string) =>
     requestJson<{ deleted: boolean; conversation_id: string; message_id: string }>(
       `/api/v1/conversations/${conversationId}/messages/${messageId}`,
