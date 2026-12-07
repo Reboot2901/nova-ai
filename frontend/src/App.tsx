@@ -36,10 +36,12 @@ import { MyDayPage } from './pages/MyDayPage';
 import { TasksPage } from './pages/TasksPage';
 import { OfficePage } from './pages/OfficePage';
 import { DocumentsPage } from './pages/DocumentsPage';
+import { VisionPage } from './pages/VisionPage';
 import { CybersecurityPage } from './pages/CybersecurityPage';
 import { LearningPage, LifestylePage, ResearchPage } from './pages/IntelligenceModulesPage';
 import { AutomationsPage } from './pages/AutomationsPage';
 import { ApprovalCentrePage } from './pages/ApprovalCentrePage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { SecurityPage } from './pages/SecurityPage';
@@ -633,6 +635,7 @@ function NovaAppContent() {
           {activeModule === 'calendar' && <OfficePage mode="calendar" />}
           {activeModule === 'email' && <OfficePage mode="email" />}
           {activeModule === 'documents' && <DocumentsPage />}
+          {activeModule === 'vision' && <VisionPage onActivityChanged={refreshActivity} />}
           {activeModule === 'research' && <ResearchPage onAskNova={handleQuickPrompt} />}
           {activeModule === 'cybersecurity' && <CybersecurityPage />}
           {activeModule === 'learning' && <LearningPage />}
@@ -662,6 +665,8 @@ function NovaAppContent() {
               }}
             />
           )}
+
+          {activeModule === 'analytics' && <AnalyticsPage />}
 
           {activeModule === 'ai-agents' && <AgentsPage agentsData={agentsData} />}
 

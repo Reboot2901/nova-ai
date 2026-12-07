@@ -2,7 +2,7 @@
 
 > **Your world. Intelligently connected.**
 
-NOVA AI is a private, modular, security-first personal autonomous AI assistant built for Windows 11 and responsive web/PWA devices. Developed using a strict 8-phase engineering cadence, **Phase 1 (NOVA Foundation)**, **Phase 2 (NOVA Voice)**, and **Phase 3 (Firebase & NOVA Memory)** are complete and verified.
+NOVA AI is a private, modular, security-first personal autonomous AI assistant built for Windows 11 and responsive web/PWA devices. All **8 phases (`v1.0.0`)** and all **12 specialised NOVA agents** are complete, tested, and verified.
 
 ---
 
@@ -173,12 +173,24 @@ npm.cmd run build
 
 ---
 
+## Implemented Features (Phases 4–8 — `v1.0.0`)
+
+- **Phase 4 — NOVA System (`System Monitor`)**: Loopback-only Windows 11 Desktop Companion (`desktop-companion/` on `127.0.0.1:8765`) with shared-token auth, real `psutil` hardware telemetry (CPU, RAM, disk, battery, network, processes), strict allowlisted app launching, sandboxed file search & duplicate detection, diagnostics, and one-click disconnect toggle.
+- **Phase 5 — NOVA Personal & Office (`My Day`, `Tasks & Reminders`, `Calendar`, `Email`)**: Persistent SQLite tasks with natural-language parsing, subtasks, overdue tracking, recurrence, timezone-aware reminders, daily reflections, least-privilege Google Workspace OAuth status/consent URLs, `<untrusted_email>` prompt-injection isolation, and approval-gated proposals/drafts.
+- **Phase 6 — Multi-Agent Intelligence (`AI Agents`, `Documents`, `Cybersecurity`, `Research`, `Learning`, `Lifestyle`)**: Compiled LangGraph `StateGraph` Multi-Agent Orchestrator, **NOVA Docs** Secure RAG (PDF/DOCX/XLSX/CSV/TXT/MD with page/section citations and injection detection), **NOVA Guard** SOC log triage (MITRE ATT&CK mapping) & ISO 27001/SOC 2/CREST GRC mapper, **NOVA Scholar** certification tracks & spaced-repetition flashcards, **NOVA Life** non-medical habit tracker, and **NOVA Research** honest evidence separation.
+- **Phase 7 — NOVA Auto & Governance (`Automations`, `Approval Centre`, Top-Bar Emergency Stop)**: Persistent background workflow scheduler with duplicate-run locks, timezone-aware quiet hours, proactive templates, human-in-the-loop Approval Centre (SHA-256 exact-argument binding, single-use replay block, expiry checks, zero agent self-approval), and persisted **Global Emergency Stop** (`HTTP 423`) with manual resumption.
+- **Phase 8 — Advanced Intelligence & Release (`Vision`, `Analytics`, `Settings` Local AI, PWA)**: Consent-gated **NOVA Vision** (image/screenshot upload + optional webcam snapshot, OCR & UI troubleshooting, zero disk retention), **Local AI Mode (Ollama)** with honest `Online`/`Offline` detection, **Genuine Recorded Analytics** (Recharts + measured tokens vs clearly labelled estimated cost), and PWA service worker (`sw.js`).
+
+---
+
 ## Documentation & Trackers
 
-- [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) — 8-phase engineering progress tracker
+- [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) — 8-phase engineering progress tracker & final test matrix
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Full v1.0.0 system architecture
+- [docs/AGENT_PERMISSIONS.md](docs/AGENT_PERMISSIONS.md) — Least-privilege matrix for all 12 active agents
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Local Windows 11 & optional private deployment guide
 - [SECURITY.md](SECURITY.md) — Security-by-design controls and credential rotation guide
-- [CHANGELOG.md](CHANGELOG.md) — Version history
-- [docs/PHASE_1_PLAN.md](docs/PHASE_1_PLAN.md) — Phase 1 implementation blueprint
+- [CHANGELOG.md](CHANGELOG.md) — Complete version history
 
 ---
 

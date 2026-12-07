@@ -536,6 +536,85 @@ export const novaApi = {
     }),
   resumeEmergencyStop: () =>
     requestJson('/api/v1/emergency-stop/resume', { method: 'POST' }),
+  // Phase 8 — NOVA Vision, Local AI (Ollama) & Real Analytics
+  analyzeVisionImage: (
+    imageFile: File | Blob,
+    prompt: string,
+    mode: 'general' | 'ocr' | 'ui_troubleshoot',
+    consentConfirmed: boolean,
+  ) => {
+    const form = new FormData();
+    const filename = imageFile instanceof File ? imageFile.name : 'webcam-snapshot.png';
+    form.append('image', imageFile, filename);
+    form.append('prompt', prompt);
+    form.append('mode', mode);
+    form.append('consent_confirmed', String(consentConfirmed));
+    return requestJson<{
+      analysis: string;
+      model: string;
+      mode: string;
+      filename: string;
+      size_bytes: number;
+      image_retained_on_disk: boolean;
+      latency_ms: number;
+    }>('/api/v1/vision/analyze', { method: 'POST', body: form });
+  },
+  getLocalAiStatus: () =>
+    requestJson<{
+      available: boolean;
+      status_label: string;
+      base_url: string;
+      models: string[];
+      processing_location: 'local';
+      hardware_note: string;
+    }>('/api/v1/local-ai/status'),
+  chatLocalAi: (prompt: string, model: string) =>
+    requestJson<{
+      reply: string;
+      model: string;
+      processing_location: 'local';
+      latency_ms: number;
+    }>('/api/v1/local-ai/chat', {
+      method: 'POST',
+      body: JSON.stringify({ prompt, model }),
+    }),
+  getAnalyticsSummary: () =>
+    requestJson<{
+      productivity: {
+        tasks_total: number;
+        tasks_completed: number;
+        habits_count: number;
+        flashcards_count: number;
+        reminders_count: number;
+      };
+      ai_usage: {
+        conversations_count: number;
+        messages_count: number;
+        measured_prompt_tokens: number;
+        measured_completion_tokens: number;
+        measured_total_tokens: number;
+        estimated_cost_usd: number;
+        cost_is_estimate: boolean;
+        cost_note: string;
+      };
+      intelligence: {
+        agent_runs_total: number;
+        agent_runs_success: number;
+        agent_success_rate_pct: number | null;
+        workflows_total: number;
+        workflow_runs_total: number;
+        approvals_total: number;
+        approvals_pending: number;
+        documents_indexed: number;
+        memories_stored: number;
+      };
+      security: {
+        security_events_count: number;
+        blocked_or_error_events_count: number;
+        emergency_stop_active: boolean;
+      };
+      daily_activity: Array<{ date: string; events: number }>;
+    }>('/api/v1/analytics/summary'),
   deleteMessage: (conversationId: string, messageId: string) =>
     requestJson<{ deleted: boolean; conversation_id: string; message_id: string }>(
       `/api/v1/conversations/${conversationId}/messages/${messageId}`,

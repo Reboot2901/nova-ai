@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from app.agents.orchestrator import AgentOrchestrator
 from app.agents.specialists import ScholarLifeStore
+from app.api.advanced_routes import router as advanced_router
 from app.api.agents_routes import router as agents_router
 from app.api.auto_routes import router as auto_router
 from app.api.personal_office_routes import router as personal_office_router
@@ -31,6 +32,7 @@ from app.services.auto_engine import AutoApprovalEngine
 from app.services.docs_rag import DocsRAGStore
 from app.services.gemini_service import GeminiService
 from app.services.memory_service import MemoryService
+from app.services.ollama_service import OllamaService
 from app.services.personal_store import PersonalOfficeStore
 from app.services.storage import NovaStorage
 from app.services.system_companion import SystemCompanionService
@@ -74,6 +76,7 @@ def create_app(
         db_path=resolved_settings.resolved_sqlite_path,
         orchestrator=resolved_orchestrator,
     )
+    resolved_ollama = OllamaService(resolved_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -138,6 +141,7 @@ def create_app(
     app.state.scholar_life = resolved_scholar_life
     app.state.orchestrator = resolved_orchestrator
     app.state.auto_engine = resolved_auto_engine
+    app.state.ollama = resolved_ollama
     app.state.started_at = time.monotonic()
 
     # Security middlewares (order matters: CORS wraps responses cleanly)
@@ -205,6 +209,7 @@ def create_app(
     app.include_router(personal_office_router)
     app.include_router(agents_router)
     app.include_router(auto_router)
+    app.include_router(advanced_router)
     return app
 
 

@@ -2,6 +2,15 @@
 
 All notable changes to **NOVA AI** are documented in this file.
 
+## [1.0.0] — 2026-12-07
+
+### Added — Phase 8: NOVA Vision, Local AI (Ollama), Real Analytics, PWA & v1.0.0 Release
+- **NOVA Vision** (`POST /api/v1/vision/analyze`, `VisionPage.tsx`): Consent-gated image/screenshot upload & optional webcam snapshot with visible active-camera indicator, OCR & UI troubleshooting modes, and zero disk retention. Activated `nova_vision` (**12/12 agents active**).
+- **Local AI Mode (Ollama)** (`backend/app/services/ollama_service.py`, `GET /api/v1/local-ai/status`, `POST /api/v1/local-ai/chat`, Settings panel): Honest live availability probing and on-device prompt execution.
+- **Genuine Recorded Analytics** (`GET /api/v1/analytics/summary`, `AnalyticsPage.tsx`): Real SQLite-backed productivity, measured tokens vs clearly labelled estimated cost, multi-agent success rate, governance counts, and security audit charts.
+- **PWA Service Worker** (`frontend/public/sw.js`) for static shell caching while excluding live `/api/` requests.
+- Complete v1.0.0 architecture, deployment, and agent-permissions documentation (`docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`, `docs/AGENT_PERMISSIONS.md`).
+
 ## [1.0.0-phase7] — 2026-12-07
 
 ### Added — Phase 7: NOVA Auto, Approval Centre & Global Emergency Stop

@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import {
   Activity,
+  BarChart3,
   Bot,
   Brain,
   Calendar,
@@ -8,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Eye,
   FileText,
   GraduationCap,
   HeartPulse,
@@ -48,6 +50,7 @@ const ICONS: Record<NavModuleId, ComponentType<{ className?: string }>> = {
   calendar: Calendar,
   email: Mail,
   documents: FileText,
+  vision: Eye,
   research: Search,
   cybersecurity: Shield,
   learning: GraduationCap,
@@ -56,6 +59,7 @@ const ICONS: Record<NavModuleId, ComponentType<{ className?: string }>> = {
   automations: Workflow,
   memory: Brain,
   'approval-centre': ShieldCheck,
+  analytics: BarChart3,
   'activity-logs': Activity,
   security: Lock,
   settings: Settings,
@@ -93,7 +97,7 @@ export function Sidebar({
                 <div className="text-sm font-bold tracking-wider text-[#E6F1FF] leading-tight">
                   NOVA <span className="text-[#00D9FF]">AI</span>
                 </div>
-                <div className="text-[10px] text-[#94A3B8] truncate">Phase 3 · Memory &amp; Auth</div>
+                <div className="text-[10px] text-[#94A3B8] truncate">v1.0.0 · 12 Active Agents</div>
               </div>
             )}
           </button>

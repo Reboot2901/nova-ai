@@ -30,6 +30,7 @@ export type NavModuleId =
   | 'calendar'
   | 'email'
   | 'documents'
+  | 'vision'
   | 'research'
   | 'cybersecurity'
   | 'learning'
@@ -38,6 +39,7 @@ export type NavModuleId =
   | 'automations'
   | 'memory'
   | 'approval-centre'
+  | 'analytics'
   | 'activity-logs'
   | 'security'
   | 'settings';

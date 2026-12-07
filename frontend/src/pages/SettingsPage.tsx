@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, RotateCcw, Save, Settings as SettingsIcon } from 'lucide-react';
+import { Check, Cpu, RotateCcw, Save, Settings as SettingsIcon } from 'lucide-react';
+import { novaApi } from '../services/api';
 import type {
   ModelCatalogItem,
   SystemReadinessResponse,
@@ -29,10 +30,45 @@ export function SettingsPage({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [localAi, setLocalAi] = useState<{
+    available: boolean;
+    status_label: string;
+    base_url: string;
+    models: string[];
+    hardware_note: string;
+  } | null>(null);
+  const [localModel, setLocalModel] = useState('llama3.2');
+  const [localPrompt, setLocalPrompt] = useState('');
+  const [localReply, setLocalReply] = useState<string | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
 
   useEffect(() => {
     setDraft(preferences);
   }, [preferences]);
+
+  useEffect(() => {
+    void novaApi
+      .getLocalAiStatus()
+      .then((res) => {
+        setLocalAi(res);
+        if (res.models.length > 0) setLocalModel(res.models[0]);
+      })
+      .catch(() => setLocalAi(null));
+  }, []);
+
+  const handleTestLocalAi = async () => {
+    if (!localPrompt.trim()) return;
+    setLocalBusy(true);
+    setLocalReply(null);
+    try {
+      const res = await novaApi.chatLocalAi(localPrompt.trim(), localModel);
+      setLocalReply(`[Local · ${res.model} · ${res.latency_ms} ms]\n${res.reply}`);
+    } catch (err) {
+      setLocalReply(err instanceof Error ? err.message : 'Local Ollama call failed.');
+    } finally {
+      setLocalBusy(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -451,6 +487,61 @@ export function SettingsPage({
             </label>
           ))}
         </div>
+      </section>
+      {/* Local AI Mode (Ollama) */}
+      <section className="nova-glass rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[#67E8F9] uppercase tracking-wider flex items-center gap-2">
+            <Cpu className="w-4 h-4" />
+            Local AI Mode (Ollama — On-Device)
+          </h2>
+          <StatusBadge
+            status={localAi?.available ? 'online' : 'offline'}
+            label={localAi ? `Ollama ${localAi.status_label}` : 'Ollama Offline'}
+          />
+        </div>
+        <p className="text-xs text-[#94A3B8] leading-relaxed">
+          {localAi?.hardware_note ||
+            'Check local Ollama runtime availability to run private on-device models without external cloud calls.'}
+        </p>
+        {localAi?.available && (
+          <div className="space-y-2 pt-1">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <select
+                aria-label="Local Ollama model"
+                value={localModel}
+                onChange={(e) => setLocalModel(e.target.value)}
+                className="rounded-xl bg-[#070B14] border border-slate-700 px-3 py-2 text-xs text-[#E6F1FF]"
+              >
+                {(localAi.models.length ? localAi.models : ['llama3.2']).map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={localPrompt}
+                onChange={(e) => setLocalPrompt(e.target.value)}
+                placeholder="Test a local on-device Ollama prompt..."
+                className="flex-1 rounded-xl bg-[#070B14] border border-slate-700 px-3 py-2 text-xs text-[#E6F1FF]"
+              />
+              <button
+                type="button"
+                disabled={localBusy || !localPrompt.trim()}
+                onClick={() => void handleTestLocalAi()}
+                className="px-4 py-2 rounded-xl bg-[#00D9FF]/20 text-[#67E8F9] border border-[#00D9FF]/40 text-xs font-semibold cursor-pointer disabled:opacity-45"
+              >
+                {localBusy ? 'Running...' : 'Run Local'}
+              </button>
+            </div>
+            {localReply && (
+              <pre className="rounded-xl bg-[#070B14] border border-slate-800 p-3 text-xs text-[#E6F1FF] whitespace-pre-wrap">
+                {localReply}
+              </pre>
+            )}
+          </div>
+        )}
       </section>
     </form>
   );
