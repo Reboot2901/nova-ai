@@ -2,7 +2,7 @@
 
 > **Your world. Intelligently connected.**
 
-NOVA AI is a private, modular, security-first personal autonomous AI assistant built for Windows 11 and responsive web/PWA devices. Developed using a strict 8-phase engineering cadence, **Phase 1 (NOVA Foundation)** and **Phase 2 (NOVA Voice)** are complete and verified.
+NOVA AI is a private, modular, security-first personal autonomous AI assistant built for Windows 11 and responsive web/PWA devices. Developed using a strict 8-phase engineering cadence, **Phase 1 (NOVA Foundation)**, **Phase 2 (NOVA Voice)**, and **Phase 3 (Firebase & NOVA Memory)** are complete and verified.
 
 ---
 
@@ -49,6 +49,11 @@ flowchart LR
 - **Multi-Language Neural TTS & STT**: `edge-tts` neural MP3 synthesis (`POST /api/v1/voice/speak`) and in-memory Gemini multimodal audio STT (`POST /api/v1/voice/transcribe`) with automatic browser Web Speech API fallbacks across English (US/IN/UK), Tamil (`ta-IN`), Malayalam (`ml-IN`), Telugu (`te-IN`), and Hindi (`hi-IN`).
 - **Audio-Reactive NOVA Core**: Live Web Audio API `AnalyserNode` frequency levels animate the NOVA Intelligence Core waveform in real time during listening and speech playback.
 - **Voice Privacy & Consent-Gated Wake Word**: Zero raw-audio retention on disk, toggleable cloud vs local browser-only speech processing, individual transcript deletion, persistent top-bar **Mic Active** indicator with instant **Mic Off** switch, and explicit consent dialog before enabling optional local `"Hey NOVA"` wake-word detection.
+
+## Implemented Features (Phase 3 — Firebase & NOVA Memory)
+
+- **Firebase Auth & Ownership Isolation**: Server-side Firebase Admin ID token verification (`GET /api/v1/auth/status`), authorised user email allowlist (`NOVA_ALLOWED_USER_EMAILS`), frontend **AuthGate** (Email/Password, Google Sign-In, Password Reset, Logout), owner-scoped storage, and restrictive Firestore/Storage rules + Emulator Suite config (`firebase/`). Runs transparently in single-user local dev mode when Firebase credentials are not configured.
+- **Semantic NOVA Memory (`Memory`)**: Live `gemini-embedding-001` dense embeddings (with offline semantic fallback), top-K relevant memory recall injected into NOVA Core, secret/password exclusion and prompt-injection poisoning guards, retention expiry, simultaneous hard-delete across store & vectors, JSON export, **Temporary Conversation Mode**, and user-approved `"Save to NOVA Memory"` chat prompts.
 
 ---
 
@@ -146,6 +151,7 @@ npm.cmd run build
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/v1/health` | Liveness, version, uptime, SQLite status |
+| `GET` | `/api/v1/auth/status` | Active auth mode (Firebase vs Local Dev) & signed-in user |
 | `GET` | `/api/v1/system/readiness` | Real subsystem connectivity & setup guidance |
 | `GET` | `/api/v1/models` | Configured Gemini model catalog |
 | `GET` | `/api/v1/agents` | Registry of all 12 NOVA agents & rollout status |
@@ -160,6 +166,9 @@ npm.cmd run build
 | `POST` | `/api/v1/voice/transcribe` | In-memory audio STT (zero raw-audio retention) |
 | `POST` | `/api/v1/voice/speak` | Neural Edge TTS MP3 audio synthesis |
 | `DELETE` | `/api/v1/conversations/{id}/messages/{message_id}` | Delete an individual chat/voice transcript message |
+| `GET` / `POST` / `DELETE` | `/api/v1/memory` | Semantic search/list, create (with safety guards), or clear memories |
+| `PATCH` / `DELETE` | `/api/v1/memory/{id}` | Edit or hard-delete a memory & its embedding vector |
+| `GET` | `/api/v1/memory/export` | Export all owner-scoped memories as JSON |
 | `GET` | `/api/v1/activity` | Real backend audit log entries |
 
 ---

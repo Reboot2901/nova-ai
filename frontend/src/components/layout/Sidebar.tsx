@@ -93,7 +93,7 @@ export function Sidebar({
                 <div className="text-sm font-bold tracking-wider text-[#E6F1FF] leading-tight">
                   NOVA <span className="text-[#00D9FF]">AI</span>
                 </div>
-                <div className="text-[10px] text-[#94A3B8] truncate">Phase 2 · Voice Ready</div>
+                <div className="text-[10px] text-[#94A3B8] truncate">Phase 3 · Memory &amp; Auth</div>
               </div>
             )}
           </button>

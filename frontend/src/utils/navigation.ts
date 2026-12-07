@@ -228,13 +228,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: 'Memory',
     group: 'Governance',
     phase: 3,
-    activeInPhase1: false,
+    activeInPhase1: true,
     description: 'NOVA Memory short-term, long-term, and semantic memory with provenance and deletion controls.',
-    plannedHighlights: [
-      'User-approved personal facts, preferences, and semantic vector retrieval',
-      'Full view, search, edit, export, disable, and hard-delete controls',
-      'Secret exclusion and memory-poisoning protections',
-    ],
+    plannedHighlights: [],
     suggestedPrompt: 'What safeguards prevent untrusted content from poisoning an AI memory store?',
   },
   {

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
+  Brain,
   Check,
   Copy,
   Edit3,
+  EyeOff,
   FileText,
   History,
   Mic,
@@ -25,6 +27,7 @@ import type {
   MessageRecord,
   ModelCatalogItem,
   NovaCoreState,
+  RecalledMemoryItem,
   UserPreferences,
 } from '../types/nova';
 import { NovaApiError, novaApi, streamChat, streamRegenerate } from '../services/api';
@@ -96,6 +99,12 @@ export function ChatPage({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [historyOpenMobile, setHistoryOpenMobile] = useState(false);
+
+  const [temporaryMode, setTemporaryMode] = useState(false);
+  const [recalledMemories, setRecalledMemories] = useState<RecalledMemoryItem[]>([]);
+  const [rememberSuggestion, setRememberSuggestion] = useState<string | null>(null);
+  const [savingMemory, setSavingMemory] = useState(false);
+  const [memorySavedNotice, setMemorySavedNotice] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -184,13 +193,19 @@ export function ChatPage({
     if (!trimmed || isStreaming) return;
 
     setChatError(null);
+    setRememberSuggestion(null);
+    setMemorySavedNotice(null);
     setIsStreaming(true);
     setStreamingText('');
     onCoreStateChange('thinking');
 
+    const prevTurnsForTemp = temporaryMode
+      ? (conversationDetail?.messages ?? []).map((m) => ({ role: m.role, content: m.content }))
+      : [];
+
     const optimisticUserMsg: MessageRecord = {
       id: `temp-${Date.now()}`,
-      conversation_id: activeConversationId ?? 'pending',
+      conversation_id: temporaryMode ? 'temporary' : (activeConversationId ?? 'pending'),
       role: 'user',
       content: trimmed,
       model: selectedModel,
@@ -205,8 +220,8 @@ export function ChatPage({
       prev
         ? { ...prev, messages: [...prev.messages, optimisticUserMsg] }
         : {
-            id: 'pending',
-            title: trimmed.slice(0, 50),
+            id: temporaryMode ? 'temporary' : 'pending',
+            title: temporaryMode ? 'Temporary Session (Not Saved)' : trimmed.slice(0, 50),
             model: selectedModel,
             created_at: optimisticUserMsg.created_at,
             updated_at: optimisticUserMsg.created_at,
@@ -220,16 +235,22 @@ export function ChatPage({
 
     await streamChat(
       {
-        conversation_id: activeConversationId,
+        conversation_id: temporaryMode ? null : activeConversationId,
         message: trimmed,
         model: selectedModel,
         attachments: attachedFiles,
+        temporary: temporaryMode,
+        history: prevTurnsForTemp,
       },
       {
         onMeta: (meta) => {
-          resolvedConvId = meta.conversation_id;
-          if (!activeConversationId) {
-            onSelectConversation(meta.conversation_id);
+          setRecalledMemories(meta.recalled_memories ?? []);
+          setRememberSuggestion(meta.remember_suggestion ?? null);
+          if (!meta.temporary) {
+            resolvedConvId = meta.conversation_id;
+            if (!activeConversationId) {
+              onSelectConversation(meta.conversation_id);
+            }
           }
           setConversationDetail((prev) => {
             const existing = prev?.messages.filter((m) => m.id !== optimisticUserMsg.id) ?? [];
@@ -397,7 +418,47 @@ export function ChatPage({
     setConversationDetail(null);
     setChatError(null);
     setAttachments([]);
+    setRecalledMemories([]);
+    setRememberSuggestion(null);
+    setMemorySavedNotice(null);
     setHistoryOpenMobile(false);
+  };
+
+  const handleToggleTemporary = () => {
+    if (isStreaming) handleStopStreaming();
+    setTemporaryMode((prev) => {
+      const next = !prev;
+      onSelectConversation(null);
+      setConversationDetail(null);
+      setRecalledMemories([]);
+      setRememberSuggestion(null);
+      return next;
+    });
+  };
+
+  const handleApproveRemember = async () => {
+    if (!rememberSuggestion || savingMemory) return;
+    setSavingMemory(true);
+    try {
+      await novaApi.createMemory({
+        content: rememberSuggestion,
+        category: 'preference',
+        source: 'chat_approved',
+        source_conversation_id:
+          conversationDetail && conversationDetail.id !== 'temporary'
+            ? conversationDetail.id
+            : null,
+      });
+      setMemorySavedNotice(`Saved to NOVA Memory: "${rememberSuggestion}"`);
+      setRememberSuggestion(null);
+      await onActivityChanged();
+    } catch (err) {
+      setChatError({
+        message: err instanceof Error ? err.message : 'Unable to save memory.',
+      });
+    } finally {
+      setSavingMemory(false);
+    }
   };
 
   const handleRenameSubmit = async (id: string) => {
@@ -629,6 +690,21 @@ export function ChatPage({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleTemporary}
+              disabled={isStreaming}
+              title="Temporary chat is not saved to conversation history or NOVA Memory"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+                temporaryMode
+                  ? 'bg-[#F59E0B]/15 text-[#FDE68A] border-[#F59E0B]/45'
+                  : 'bg-[#070B14] text-[#94A3B8] hover:text-[#E6F1FF] border-slate-800'
+              }`}
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{temporaryMode ? 'Temporary On' : 'Temporary'}</span>
+            </button>
+
             <label htmlFor="nova-model-select" className="sr-only">
               Select Gemini model
             </label>
@@ -651,6 +727,69 @@ export function ChatPage({
             </select>
           </div>
         </div>
+
+        {/* Temporary Conversation Privacy Banner */}
+        {temporaryMode && (
+          <div className="px-4 py-2 bg-[#F59E0B]/10 border-b border-[#F59E0B]/30 text-xs text-[#FDE68A] flex items-center gap-2">
+            <EyeOff className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+            <span>
+              Temporary Conversation Mode active &mdash; messages are not saved to history and NOVA
+              Memory is paused for this session.
+            </span>
+          </div>
+        )}
+
+        {/* Recalled Memories Transparency Bar */}
+        {!temporaryMode && recalledMemories.length > 0 && (
+          <div className="px-4 py-2 bg-[#00D9FF]/8 border-b border-[#00D9FF]/20 text-xs text-[#67E8F9] flex flex-wrap items-center gap-2">
+            <Brain className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-medium">NOVA Memory applied ({recalledMemories.length}):</span>
+            {recalledMemories.slice(0, 2).map((m) => (
+              <span
+                key={m.id}
+                className="px-2 py-0.5 rounded-md bg-[#070B14]/80 border border-[#00D9FF]/25 text-[11px] text-[#E6F1FF] max-w-[240px] truncate"
+                title={m.content}
+              >
+                {m.content}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* User-Approved Memory Save Prompt */}
+        {rememberSuggestion && (
+          <div className="px-4 py-2.5 bg-[#00D9FF]/12 border-b border-[#00D9FF]/35 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[#E6F1FF] min-w-0">
+              <Brain className="w-4 h-4 text-[#00D9FF] shrink-0" />
+              <span className="truncate">
+                Save to NOVA Memory? <strong>&ldquo;{rememberSuggestion}&rdquo;</strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={savingMemory}
+                onClick={() => void handleApproveRemember()}
+                className="px-3 py-1 rounded-lg bg-[#00D9FF] text-[#070B14] font-semibold cursor-pointer"
+              >
+                {savingMemory ? 'Saving...' : 'Approve & Save'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRememberSuggestion(null)}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 text-[#94A3B8] hover:text-[#E6F1FF] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {memorySavedNotice && (
+          <div className="px-4 py-2 bg-[#22C55E]/10 border-b border-[#22C55E]/30 text-xs text-[#86EFAC]">
+            {memorySavedNotice}
+          </div>
+        )}
 
         {/* Unconfigured Key Notice */}
         {!aiConfigured && (

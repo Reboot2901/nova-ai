@@ -36,6 +36,8 @@ const SAMPLE_PREFS: UserPreferences = {
   voice_wake_word_enabled: false,
   voice_cloud_processing_enabled: true,
   voice_silence_timeout_ms: 1800,
+  memory_enabled: true,
+  memory_retention_days: 365,
 };
 
 const SAMPLE_VOICE_CONFIG: VoiceConfigResponse = {
@@ -274,6 +276,32 @@ describe('NOVA App integration', () => {
       if (url.includes('/api/v1/conversations')) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
+      if (url.includes('/api/v1/memory')) {
+        return new Response(
+          JSON.stringify({
+            memory_enabled: true,
+            retention_days: 365,
+            total: 1,
+            items: [
+              {
+                id: 'mem-1',
+                owner_id: 'local_operator',
+                content: 'I prefer short technical explanations.',
+                category: 'preference',
+                source: 'manual_dashboard',
+                source_conversation_id: null,
+                confidence: 1.0,
+                embedding_model: 'local-semantic-v1',
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+                expires_at: null,
+                relevance_score: null,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
       if (url.includes('/api/v1/activity')) {
         return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
       }
@@ -292,8 +320,15 @@ describe('NOVA App integration', () => {
     await user.click(screen.getByRole('button', { name: /^Voice Assistant$/i }));
     expect(screen.getByText(/NOVA Voice Console/i)).toBeInTheDocument();
 
+    await user.click(screen.getByRole('button', { name: /^Memory$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/I prefer short technical explanations\./i)).toBeInTheDocument();
+    });
+
     await user.click(screen.getByRole('button', { name: /^AI Chat$/i }));
     expect(screen.getByPlaceholderText(/Message NOVA Core/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Temporary/i }));
+    expect(screen.getByText(/Temporary Conversation Mode active/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /^Security$/i }));
     expect(screen.getByText(/NOVA Security Centre/i)).toBeInTheDocument();

@@ -2,11 +2,17 @@ import type {
   ActivityLogResponse,
   AgentsResponse,
   AttachmentContext,
+  AuthStatusResponse,
   ConversationDetail,
   ConversationSummary,
   HealthResponse,
+  MemoryCategory,
+  MemoryExportResponse,
+  MemoryListResponse,
+  MemoryRecord,
   MessageRecord,
   ModelsResponse,
+  RecalledMemoryItem,
   SystemReadinessResponse,
   TranscribeResponse,
   UserPreferences,
@@ -14,6 +20,22 @@ import type {
 } from '../types/nova';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') || '';
+
+let tokenProvider: (() => Promise<string | null>) | null = null;
+
+export function setApiTokenProvider(fn: (() => Promise<string | null>) | null): void {
+  tokenProvider = fn;
+}
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  if (!tokenProvider) return {};
+  try {
+    const token = await tokenProvider();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
 
 export class NovaApiError extends Error {
   code: string;
@@ -30,6 +52,7 @@ export class NovaApiError extends Error {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const authHeaders = await getAuthHeaders();
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -37,6 +60,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       headers: {
         Accept: 'application/json',
         ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...authHeaders,
         ...init?.headers,
       },
     });
@@ -70,6 +94,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const novaApi = {
   getHealth: () => requestJson<HealthResponse>('/api/v1/health'),
+  getAuthStatus: () => requestJson<AuthStatusResponse>('/api/v1/auth/status'),
   getReadiness: () => requestJson<SystemReadinessResponse>('/api/v1/system/readiness'),
   getModels: () => requestJson<ModelsResponse>('/api/v1/models'),
   getAgents: () => requestJson<AgentsResponse>('/api/v1/agents'),
@@ -98,6 +123,41 @@ export const novaApi = {
     requestJson<{ deleted: boolean; conversation_id: string }>(`/api/v1/conversations/${id}`, {
       method: 'DELETE',
     }),
+  clearConversations: () =>
+    requestJson<{ cleared: boolean; deleted_count: number }>('/api/v1/conversations', {
+      method: 'DELETE',
+    }),
+  listMemories: (query?: string, category?: string) => {
+    const params = new URLSearchParams();
+    if (query?.trim()) params.set('q', query.trim());
+    if (category) params.set('category', category);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return requestJson<MemoryListResponse>(`/api/v1/memory${qs}`);
+  },
+  createMemory: (payload: {
+    content: string;
+    category: MemoryCategory;
+    source?: string;
+    source_conversation_id?: string | null;
+  }) =>
+    requestJson<MemoryRecord>('/api/v1/memory', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMemory: (id: string, payload: { content?: string; category?: MemoryCategory }) =>
+    requestJson<MemoryRecord>(`/api/v1/memory/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteMemory: (id: string) =>
+    requestJson<{ deleted: boolean; memory_id: string }>(`/api/v1/memory/${id}`, {
+      method: 'DELETE',
+    }),
+  clearMemories: () =>
+    requestJson<{ cleared: boolean; deleted_count: number }>('/api/v1/memory', {
+      method: 'DELETE',
+    }),
+  exportMemories: () => requestJson<MemoryExportResponse>('/api/v1/memory/export'),
   deleteMessage: (conversationId: string, messageId: string) =>
     requestJson<{ deleted: boolean; conversation_id: string; message_id: string }>(
       `/api/v1/conversations/${conversationId}/messages/${messageId}`,
@@ -122,11 +182,12 @@ export const novaApi = {
     payload: { text: string; voice_id?: string; language?: string; rate?: number },
     signal?: AbortSignal,
   ): Promise<{ blob: Blob; provider: string; voiceId: string }> => {
+    const authHeaders = await getAuthHeaders();
     let response: Response;
     try {
       response = await fetch(`${API_BASE}/api/v1/voice/speak`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+        headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg', ...authHeaders },
         body: JSON.stringify(payload),
         signal,
       });
@@ -173,12 +234,16 @@ export interface StreamHandlers {
     conversation_id: string;
     conversation_title: string;
     model: string;
+    temporary?: boolean;
     user_message?: MessageRecord;
+    recalled_memories?: RecalledMemoryItem[];
+    remember_suggestion?: string | null;
   }) => void;
   onDelta: (text: string) => void;
   onDone: (payload: {
     conversation_id: string;
     conversation_title: string;
+    temporary?: boolean;
     assistant_message: MessageRecord | null;
     stopped?: boolean;
   }) => void;
@@ -190,9 +255,16 @@ async function consumeSseStream(
   init: RequestInit,
   handlers: StreamHandlers,
 ): Promise<void> {
+  const authHeaders = await getAuthHeaders();
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${url}`, init);
+    response = await fetch(`${API_BASE}${url}`, {
+      ...init,
+      headers: {
+        ...authHeaders,
+        ...init.headers,
+      },
+    });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       return;
@@ -314,6 +386,8 @@ export async function streamChat(
     message: string;
     model?: string;
     attachments?: AttachmentContext[];
+    temporary?: boolean;
+    history?: Array<{ role: string; content: string }>;
   },
   handlers: StreamHandlers,
   signal?: AbortSignal,

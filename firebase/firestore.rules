@@ -1,10 +1,126 @@
 rules_version = '2';
 
-// NOVA AI — Restrictive Deny-by-Default Firestore Rules (Phase 1 Placeholder)
-// Authenticated user-ownership rules will be implemented and verified
-// with Firebase Emulator Suite in Phase 3.
+// NOVA AI — Restrictive User-Ownership Firestore Security Rules (Phase 3)
+// Zero public access. Every private record is strictly scoped to request.auth.uid.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function ownsExistingDoc() {
+      return isAuthenticated() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    function ownsIncomingDoc() {
+      return isAuthenticated()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid is string;
+    }
+
+    function ownerUnchanged() {
+      return request.resource.data.ownerUid == resource.data.ownerUid;
+    }
+
+    // User profile root
+    match /users/{uid} {
+      allow read, create, update, delete: if isOwner(uid);
+    }
+
+    // Preferences (1:1 per user)
+    match /preferences/{uid} {
+      allow read, create, update, delete: if isOwner(uid);
+    }
+
+    // Private owner-scoped collections across Phases 3–8
+    match /{collection}/{docId} {
+      allow read: if collection in [
+        'conversations',
+        'messages',
+        'memories',
+        'tasks',
+        'reminders',
+        'agents',
+        'agent_runs',
+        'workflows',
+        'workflow_runs',
+        'integrations',
+        'documents',
+        'notifications',
+        'approvals',
+        'activity_logs',
+        'security_events',
+        'usage_records',
+        'development_progress'
+      ] && ownsExistingDoc();
+
+      allow create: if collection in [
+        'conversations',
+        'messages',
+        'memories',
+        'tasks',
+        'reminders',
+        'agents',
+        'agent_runs',
+        'workflows',
+        'workflow_runs',
+        'integrations',
+        'documents',
+        'notifications',
+        'approvals',
+        'activity_logs',
+        'security_events',
+        'usage_records',
+        'development_progress'
+      ] && ownsIncomingDoc();
+
+      allow update: if collection in [
+        'conversations',
+        'messages',
+        'memories',
+        'tasks',
+        'reminders',
+        'agents',
+        'agent_runs',
+        'workflows',
+        'workflow_runs',
+        'integrations',
+        'documents',
+        'notifications',
+        'approvals',
+        'activity_logs',
+        'security_events',
+        'usage_records',
+        'development_progress'
+      ] && ownsExistingDoc() && ownsIncomingDoc() && ownerUnchanged();
+
+      allow delete: if collection in [
+        'conversations',
+        'messages',
+        'memories',
+        'tasks',
+        'reminders',
+        'agents',
+        'agent_runs',
+        'workflows',
+        'workflow_runs',
+        'integrations',
+        'documents',
+        'notifications',
+        'approvals',
+        'activity_logs',
+        'security_events',
+        'usage_records',
+        'development_progress'
+      ] && ownsExistingDoc();
+    }
+
+    // Deny all other paths by default
     match /{document=**} {
       allow read, write: if false;
     }

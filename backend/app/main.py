@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import router as api_v1_router
 from app.core.config import Settings, get_settings
+from app.security.auth import AuthService
 from app.security.logging import configure_logging
 from app.security.middleware import (
     RequestSizeLimitMiddleware,
@@ -20,6 +21,7 @@ from app.security.middleware import (
     SlidingWindowRateLimitMiddleware,
 )
 from app.services.gemini_service import GeminiService
+from app.services.memory_service import MemoryService
 from app.services.storage import NovaStorage
 from app.services.voice_service import VoiceService
 
@@ -32,6 +34,8 @@ def create_app(
     storage: NovaStorage | None = None,
     gemini: GeminiService | None = None,
     voice: VoiceService | None = None,
+    auth: AuthService | None = None,
+    memory: MemoryService | None = None,
 ) -> FastAPI:
     """Create and configure the NOVA AI FastAPI application."""
     resolved_settings = settings or get_settings()
@@ -40,6 +44,10 @@ def create_app(
     resolved_storage = storage or NovaStorage(resolved_settings.resolved_sqlite_path)
     resolved_gemini = gemini or GeminiService(resolved_settings)
     resolved_voice = voice or VoiceService()
+    resolved_auth = auth or AuthService(resolved_settings)
+    resolved_memory = memory or MemoryService(
+        resolved_gemini, embedding_model=resolved_settings.nova_embedding_model
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -78,6 +86,8 @@ def create_app(
     app.state.storage = resolved_storage
     app.state.gemini = resolved_gemini
     app.state.voice = resolved_voice
+    app.state.auth = resolved_auth
+    app.state.memory = resolved_memory
     app.state.started_at = time.monotonic()
 
     # Security middlewares (order matters: CORS wraps responses cleanly)

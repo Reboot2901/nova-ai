@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, Menu, MessageSquare, MicOff, RefreshCw, Square, X } from 'lucide-react';
+import { Bell, LogOut, Menu, MessageSquare, MicOff, RefreshCw, Square, X } from 'lucide-react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import type {
   ActivityLogItem,
   AgentsResponse,
@@ -11,9 +12,16 @@ import type {
   UserPreferences,
   VoiceConfigResponse,
 } from './types/nova';
-import { novaApi } from './services/api';
+import { novaApi, setApiTokenProvider } from './services/api';
+import {
+  getFreshFirebaseIdToken,
+  isFirebaseClientConfigured,
+  signOutFirebase,
+  subscribeFirebaseAuth,
+} from './services/firebase';
 import { getNavItem } from './utils/navigation';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
+import { AuthGate } from './components/auth/AuthGate';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { AmbientParticles } from './components/common/AmbientParticles';
 import { StatusBadge } from './components/common/StatusBadge';
@@ -22,6 +30,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { CommandCentrePage } from './pages/CommandCentrePage';
 import { ChatPage } from './pages/ChatPage';
 import { VoiceAssistantPage } from './pages/VoiceAssistantPage';
+import { MemoryPage } from './pages/MemoryPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { SecurityPage } from './pages/SecurityPage';
@@ -53,9 +62,16 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   voice_wake_word_enabled: false,
   voice_cloud_processing_enabled: true,
   voice_silence_timeout_ms: 1800,
+  memory_enabled: true,
+  memory_retention_days: 365,
 };
 
 function NovaAppContent() {
+  const firebaseClientEnabled = isFirebaseClientConfigured();
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [authResolved, setAuthResolved] = useState(!firebaseClientEnabled);
+  const [authGateError, setAuthGateError] = useState<string | null>(null);
+
   const [activeModule, setActiveModule] = useState<NavModuleId>('command-centre');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -145,8 +161,25 @@ function NovaAppContent() {
   }, []);
 
   useEffect(() => {
+    if (!firebaseClientEnabled) {
+      setApiTokenProvider(null);
+      setAuthResolved(true);
+      return;
+    }
+    setApiTokenProvider(getFreshFirebaseIdToken);
+    const unsub = subscribeFirebaseAuth((fbUser) => {
+      setFirebaseUser(fbUser);
+      setAuthResolved(true);
+      if (fbUser) setAuthGateError(null);
+    });
+    return () => unsub();
+  }, [firebaseClientEnabled]);
+
+  useEffect(() => {
+    if (!authResolved) return;
+    if (firebaseClientEnabled && !firebaseUser) return;
     void loadBootstrap();
-  }, [loadBootstrap]);
+  }, [authResolved, firebaseClientEnabled, firebaseUser, loadBootstrap]);
 
   const handleSavePreferences = useCallback(
     async (next: UserPreferences) => {
@@ -251,6 +284,18 @@ function NovaAppContent() {
       severity: 'local_dev' as const,
     },
   ];
+
+  if (firebaseClientEnabled && !authResolved) {
+    return (
+      <div className="min-h-screen w-full bg-[#070B14] text-[#94A3B8] flex items-center justify-center text-sm">
+        Verifying NOVA session...
+      </div>
+    );
+  }
+
+  if (firebaseClientEnabled && !firebaseUser) {
+    return <AuthGate externalError={authGateError} />;
+  }
 
   if (showStartup) {
     return (
@@ -362,6 +407,18 @@ function NovaAppContent() {
             >
               <RefreshCw className={`w-4 h-4 ${readinessLoading ? 'animate-spin' : ''}`} />
             </button>
+
+            {firebaseClientEnabled && firebaseUser && (
+              <button
+                type="button"
+                onClick={() => void signOutFirebase()}
+                aria-label="Sign out"
+                title={`Sign out (${firebaseUser.email || 'Authenticated'})`}
+                className="p-2 rounded-lg text-[#94A3B8] hover:text-[#EF4444] hover:bg-[#111C2E] cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
 
             <div className="relative">
               <button
@@ -485,6 +542,18 @@ function NovaAppContent() {
               onConversationsChanged={refreshConversations}
               onActivityChanged={refreshActivity}
               lastVoiceTranscript={lastVoiceTranscript}
+            />
+          )}
+
+          {activeModule === 'memory' && (
+            <MemoryPage
+              preferences={preferences}
+              onSavePreferences={handleSavePreferences}
+              onConversationsCleared={async () => {
+                setActiveConversationId(null);
+                await refreshConversations();
+              }}
+              onActivityChanged={refreshActivity}
             />
           )}
 

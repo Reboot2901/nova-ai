@@ -133,6 +133,65 @@ export interface UserPreferences {
   voice_wake_word_enabled: boolean;
   voice_cloud_processing_enabled: boolean;
   voice_silence_timeout_ms: number;
+  // Phase 3 — NOVA Memory
+  memory_enabled: boolean;
+  memory_retention_days: number;
+}
+
+export type MemoryCategory =
+  | 'preference'
+  | 'personal_fact'
+  | 'decision'
+  | 'learning_goal'
+  | 'project'
+  | 'routine'
+  | 'summary';
+
+export interface AuthStatusResponse {
+  auth_mode: 'firebase' | 'local_dev';
+  firebase_configured: boolean;
+  firebase_enforced: boolean;
+  allowlist_configured: boolean;
+  user_uid: string;
+  user_email: string | null;
+  display_name: string;
+  mfa_enrolled: boolean;
+}
+
+export interface MemoryRecord {
+  id: string;
+  owner_id: string;
+  content: string;
+  category: MemoryCategory;
+  source: string;
+  source_conversation_id: string | null;
+  confidence: number;
+  embedding_model: string;
+  created_at: string;
+  updated_at: string;
+  expires_at: string | null;
+  relevance_score: number | null;
+}
+
+export interface MemoryListResponse {
+  memory_enabled: boolean;
+  retention_days: number;
+  total: number;
+  items: MemoryRecord[];
+}
+
+export interface MemoryExportResponse {
+  exported_at: string;
+  owner_id: string;
+  count: number;
+  memories: MemoryRecord[];
+}
+
+export interface RecalledMemoryItem {
+  id: string;
+  category: MemoryCategory;
+  content: string;
+  relevance_score: number | null;
 }
 
 export interface VoiceLanguageOption {

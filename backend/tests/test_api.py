@@ -38,6 +38,7 @@ class FakeGeminiService(GeminiService):
         history: list[MessageRecord],
         prefs: UserPreferences,
         model: str | None = None,
+        recalled_memories=None,
     ) -> GenerationResult:
         if not self._configured:
             raise NovaAIError(
@@ -60,6 +61,7 @@ class FakeGeminiService(GeminiService):
         history: list[MessageRecord],
         prefs: UserPreferences,
         model: str | None = None,
+        recalled_memories=None,
     ) -> AsyncIterator[tuple[str, dict[str, int] | None]]:
         if not self._configured:
             raise NovaAIError(

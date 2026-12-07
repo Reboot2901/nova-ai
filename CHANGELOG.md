@@ -2,6 +2,15 @@
 
 All notable changes to **NOVA AI** are documented in this file.
 
+## [1.0.0-phase3] — 2026-12-07
+
+### Added — Phase 3: Firebase & NOVA Memory
+- Server-side Firebase Admin ID token verification (`backend/app/security/auth.py`), authorised account allowlist (`NOVA_ALLOWED_USER_EMAILS`), and owner-scoped storage isolation across all private records.
+- Frontend Firebase Web SDK integration (`frontend/src/services/firebase.ts`) and glassmorphic **AuthGate** (Email/Password, Google Sign-In, Password Reset, persistent sessions, Logout, automatic Bearer token injection).
+- Restrictive user-ownership `firebase/firestore.rules`, `firebase/storage.rules`, composite `firestore.indexes.json`, and `firebase/firebase.json` Emulator Suite config.
+- Three-tier **NOVA Memory** engine (`backend/app/services/memory_service.py`) powered by `gemini-embedding-001` dense vectors (with deterministic offline semantic fallback), secret/password exclusion guard, prompt-injection poisoning guard, retention expiry, and simultaneous hard-delete across store and vector index.
+- Full **NOVA Memory Dashboard** (`MemoryPage.tsx`), **Temporary Conversation Mode**, **Recalled Memories** transparency bar, and user-approved `"Save to NOVA Memory"` prompt in AI Chat.
+
 ## [1.0.0-phase2] — 2026-12-07
 
 ### Added — Phase 2: NOVA Voice

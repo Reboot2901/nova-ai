@@ -108,6 +108,74 @@ class UserPreferences(BaseModel):
     voice_wake_word_enabled: bool = False
     voice_cloud_processing_enabled: bool = True
     voice_silence_timeout_ms: int = Field(default=1800, ge=800, le=5000)
+    # Phase 3 — NOVA Memory preferences
+    memory_enabled: bool = True
+    memory_retention_days: int = Field(default=365, ge=0, le=3650)
+
+
+MemoryCategory = Literal[
+    "preference",
+    "personal_fact",
+    "decision",
+    "learning_goal",
+    "project",
+    "routine",
+    "summary",
+]
+
+
+class AuthStatusResponse(BaseModel):
+    auth_mode: Literal["firebase", "local_dev"]
+    firebase_configured: bool
+    firebase_enforced: bool
+    allowlist_configured: bool
+    user_uid: str
+    user_email: str | None = None
+    display_name: str
+    mfa_enrolled: bool = False
+
+
+class MemoryRecord(BaseModel):
+    id: str
+    owner_id: str
+    content: str
+    category: MemoryCategory
+    source: str
+    source_conversation_id: str | None = None
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    embedding_model: str
+    created_at: str
+    updated_at: str
+    expires_at: str | None = None
+    relevance_score: float | None = None
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str = Field(min_length=2, max_length=2000)
+    category: MemoryCategory = "personal_fact"
+    source: str = Field(default="manual_dashboard", max_length=64)
+    source_conversation_id: str | None = Field(default=None, max_length=64)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+
+
+class MemoryUpdateRequest(BaseModel):
+    content: str | None = Field(default=None, min_length=2, max_length=2000)
+    category: MemoryCategory | None = None
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class MemoryListResponse(BaseModel):
+    memory_enabled: bool
+    retention_days: int
+    total: int
+    items: list[MemoryRecord]
+
+
+class MemoryExportResponse(BaseModel):
+    exported_at: str
+    owner_id: str
+    count: int
+    memories: list[MemoryRecord]
 
 
 class VoiceLanguageOption(BaseModel):
@@ -210,6 +278,8 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=24_000)
     model: str | None = Field(default=None, max_length=80)
     attachments: list[AttachmentContext] = Field(default_factory=list, max_length=5)
+    temporary: bool = False
+    history: list[dict[str, str]] = Field(default_factory=list, max_length=24)
 
 
 class ChatResponse(BaseModel):

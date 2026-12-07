@@ -2,7 +2,7 @@
 
 **Project:** NOVA — Neural Optimised Virtual Assistant  
 **Tagline:** Your world. Intelligently connected.  
-**Current Active Phase:** Phase 2 — NOVA Voice (Completed & Verified; ready for Phase 3 upon approval)  
+**Current Active Phase:** Phase 3 — Firebase and NOVA Memory (Completed & Verified; ready for Phase 4 upon approval)  
 **Last Updated:** 2026-12-07  
 
 ---
@@ -11,7 +11,8 @@
 
 - [x] **Phase 1 — NOVA Foundation** (100% — Completed & Verified)
 - [x] **Phase 2 — NOVA Voice** (100% — Completed & Verified)
-- [ ] **Phase 3 — Firebase and NOVA Memory** (Next)
+- [x] **Phase 3 — Firebase and NOVA Memory** (100% — Completed & Verified)
+- [ ] **Phase 4 — NOVA System** (Next)
 - [ ] **Phase 4 — NOVA System** (Planned)
 - [ ] **Phase 5 — NOVA Personal and Office** (Planned)
 - [ ] **Phase 6 — Multi-Agent Intelligence** (Planned)
@@ -153,7 +154,72 @@ Deliver natural two-way voice interaction with push-to-talk, live transcription,
 ### Completion Percentage
 **100%** (Phase 2 NOVA Voice complete)
 
-### Next Steps — Phase 3 (Firebase and NOVA Memory)
-1. Integrate Firebase Authentication (Email/Password + Google sign-in + password reset) with backend Firebase Admin ID token verification and authorized user email allowlist.
-2. Migrate persistence from local SQLite to Cloud Firestore collections with restrictive user-ownership Firestore & Storage security rules verified in Firebase Emulator Suite (while preserving a documented local fallback when Firebase credentials are unconfigured).
-3. Implement **NOVA Memory** (short-term, user-approved long-term, and semantic embedding retrieval) with full Memory Management dashboard (view, search, add, edit, delete across stores, export, disable, temporary conversation mode, and secret/poisoning defenses).
+---
+
+## Phase 3 — Firebase and NOVA Memory
+
+### Objectives
+Implement server-side Firebase Authentication with authorised allowlist enforcement, restrictive Firestore & Storage security rules and Emulator Suite config, owner-scoped persistence across all private records, and the three-tier **NOVA Memory** system (short-term + temporary conversations, user-approved long-term memory, and semantic embedding retrieval) with full security guards and dashboard controls.
+
+### Planned & Implemented Features
+- [x] Firebase Admin SDK (`firebase-admin==7.8.0`) server-side ID token verification (`backend/app/security/auth.py`), authorised email allowlist (`NOVA_ALLOWED_USER_EMAILS`), and transparent local-dev fallback when Firebase credentials are unconfigured
+- [x] Firebase Web SDK (`firebase`) client integration (`frontend/src/services/firebase.ts`) + protected **AuthGate** (Email/Password, Google Sign-In, Password Reset, persistent sessions, automatic `Authorization: Bearer` header injection, Logout)
+- [x] Restrictive user-ownership `firebase/firestore.rules` (covering all 19 NOVA collections), `firebase/storage.rules` (owner-scoped `/users/{uid}/**` with 10 MB cap & MIME allowlist), `firebase/firestore.indexes.json`, and `firebase/firebase.json` Emulator Suite config
+- [x] Non-breaking owner-scoped SQLite storage migration (`owner_id` enforced on conversations, messages, preferences, memories, and activity logs)
+- [x] **NOVA Memory Engine** (`backend/app/services/memory_service.py`): live `gemini-embedding-001` dense embeddings with offline local semantic vector fallback, top-K relevant memory recall injected into `<nova_memory>`, secret/password exclusion guard, prompt-injection/poisoning guard, automatic retention expiry, and simultaneous hard-delete across store + vectors
+- [x] Memory APIs (`GET /api/v1/auth/status`, `GET/POST/PATCH/DELETE /api/v1/memory`, `GET /api/v1/memory/export`, `DELETE /api/v1/conversations`)
+- [x] **NOVA Memory Dashboard** (`MemoryPage.tsx`): view, semantic search, category filter, add, inline edit, hard-delete, JSON export, disable memory, retention period selector, and confirmed clear-history controls
+- [x] **Temporary Conversation Mode** toggle, **Recalled Memories** transparency bar, and explicit user-approved **"Save to NOVA Memory"** prompt in AI Chat
+
+### Files Created (Phase 3)
+- `backend/app/security/auth.py`
+- `backend/app/services/memory_service.py`
+- `backend/tests/test_phase3_memory_auth.py`
+- `firebase/firebase.json`
+- `frontend/src/services/firebase.ts`
+- `frontend/src/components/auth/AuthGate.tsx`
+- `frontend/src/pages/MemoryPage.tsx`
+
+### Files Modified (Phase 3)
+- Backend: `backend/pyproject.toml`, `backend/requirements.txt`, `backend/app/core/config.py`, `backend/app/models/schemas.py`, `backend/app/services/storage.py`, `backend/app/services/gemini_service.py`, `backend/app/api/routes.py`, `backend/app/main.py`, `backend/tests/test_api.py`
+- Firebase Rules: `firebase/firestore.rules`, `firebase/storage.rules`, `firebase/firestore.indexes.json`
+- Frontend: `frontend/package.json`, `frontend/src/types/nova.ts`, `frontend/src/utils/navigation.ts`, `frontend/src/services/api.ts`, `frontend/src/components/layout/Sidebar.tsx`, `frontend/src/pages/ChatPage.tsx`, `frontend/src/pages/SecurityPage.tsx`, `frontend/src/App.tsx`, `frontend/tests/App.test.tsx`
+- Root: `.env.example`, `DEVELOPMENT_PROGRESS.md`, `CHANGELOG.md`, `README.md`
+
+### Dependencies Added
+- **Backend:** `firebase-admin==7.8.0` (`google-cloud-firestore==2.34.2`, `google-cloud-storage==3.17.3`, `pyjwt==2.15.1`)
+- **Frontend:** `firebase` modular Web SDK
+
+### Configuration Requirements
+- Firebase Auth & Firestore are ready to activate by setting `FIREBASE_PROJECT_ID`, `GOOGLE_APPLICATION_CREDENTIALS` (or `FIREBASE_AUTH_EMULATOR_HOST`), `NOVA_ALLOWED_USER_EMAILS` in `backend/.env`, and `VITE_FIREBASE_*` in `frontend/.env.local`. When blank, NOVA accurately reports `Local Dev (Unconfigured)`.
+
+### Test Results (Phase 3)
+| Suite | Status | Notes |
+| --- | --- | --- |
+| Backend Pytest (Phases 1–3) | **Passed** | 19/19 passed (including 401 unauth, 401 invalid token, 403 allowlist, cross-user 404 isolation, semantic memory CRUD/hard-delete, secret/poisoning 400 blocks, temporary chat, Firestore/Storage rules assertions) |
+| Backend Ruff Lint | **Passed** | 0 errors |
+| Live `gemini-embedding-001` Memory API Check | **Passed** | Created real dense embedding, semantic recall `match=0.5314`, secret guard `400 MEMORY_SENSITIVE_CONTENT_BLOCKED`, hard-delete `0` remaining |
+| Frontend Vitest (Phases 1–3) | **Passed** | 5/5 passed (including Memory dashboard rendering & Temporary Conversation Mode toggle) |
+| Frontend ESLint & TypeScript + Vite Build | **Passed** | 0 errors, 0 warnings |
+| Firebase Emulator CLI Live Rules Run | **Not Tested** | `firebase-tools` CLI not installed locally; rules verified statically in unit tests and Emulator config committed in `firebase/firebase.json` |
+
+### Security Checks (Phase 3)
+- [x] Unauthenticated requests rejected (`401`) when Firebase Auth enforced
+- [x] Invalid Firebase ID tokens rejected (`401`)
+- [x] Unauthorised accounts rejected by `NOVA_ALLOWED_USER_EMAILS` (`403`)
+- [x] Cross-user ownership isolation verified (`404`) across conversations and memories
+- [x] Secrets, passwords, API keys, and private keys blocked from memory (`400`)
+- [x] Prompt-injection / memory-poisoning payloads blocked (`400`)
+- [x] Hard-deleted memories never resurface in vector search
+- [x] Restrictive owner-scoped `firestore.rules` & `storage.rules` committed
+
+### Known Issues
+- Live Firebase cloud authentication awaits user-supplied Firebase project credentials (or local `firebase emulators:start` via `firebase-tools`).
+
+### Completion Percentage
+**100%** (Phase 3 Firebase & NOVA Memory complete)
+
+### Next Steps — Phase 4 (NOVA System)
+1. Build the lightweight loopback-only Windows 11 desktop companion service (`desktop-companion/`) with authenticated shared token and real `psutil` hardware telemetry (CPU, RAM, disk, battery, network, uptime, processes, OS info — never fabricated).
+2. Implement strict allowlisted Windows application launching (VS Code, Calculator, Notepad, File Explorer, Browser, Windows Settings, Spotify) and sandboxed file intelligence (approved roots only, path-traversal blocking, duplicate detection, confirmation before destructive operations).
+3. Wire `NOVA System` backend proxy endpoints and build the live **System Monitor** dashboard with real-time Recharts charts and companion disconnect control.

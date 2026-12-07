@@ -1,7 +1,8 @@
-"""Local SQLite development storage repository for NOVA AI (Phase 1).
+"""User-scoped persistence repository for NOVA AI (Phases 1–3).
 
-Designed with a repository interface so Phase 3 can migrate persistence cleanly
-to Cloud Firestore with user-scoped collections and security rules.
+Every record is strictly scoped by `owner_id` (Firebase UID in authenticated mode,
+or `local_operator` in single-user local dev mode). Existing Phase 1–2 SQLite
+databases are migrated safely in place without losing conversations.
 """
 
 from __future__ import annotations
@@ -18,9 +19,13 @@ from app.models.schemas import (
     AttachmentContext,
     ConversationDetail,
     ConversationSummary,
+    MemoryCategory,
+    MemoryRecord,
     MessageRecord,
     UserPreferences,
 )
+
+DEFAULT_OWNER_ID = "local_operator"
 
 
 def utc_now_iso() -> str:
@@ -28,7 +33,7 @@ def utc_now_iso() -> str:
 
 
 class NovaStorage:
-    """Thread-safe SQLite repository for Phase 1 local persistence."""
+    """Thread-safe owner-scoped SQLite repository for NOVA AI."""
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -43,12 +48,17 @@ class NovaStorage:
         conn.execute("PRAGMA journal_mode = WAL;")
         return conn
 
+    def _table_columns(self, conn: sqlite3.Connection, table: str) -> set[str]:
+        rows = conn.execute(f"PRAGMA table_info({table});").fetchall()
+        return {str(r["name"]) for r in rows}
+
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS conversations (
                     id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL DEFAULT 'local_operator',
                     title TEXT NOT NULL,
                     model TEXT NOT NULL,
                     created_at TEXT NOT NULL,
@@ -72,14 +82,15 @@ class NovaStorage:
                 CREATE INDEX IF NOT EXISTS idx_messages_conversation_created
                     ON messages(conversation_id, created_at);
 
-                CREATE TABLE IF NOT EXISTS preferences (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                CREATE TABLE IF NOT EXISTS user_preferences (
+                    owner_id TEXT PRIMARY KEY,
                     payload_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS activity_logs (
                     id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL DEFAULT 'local_operator',
                     timestamp TEXT NOT NULL,
                     actor TEXT NOT NULL,
                     agent_id TEXT NOT NULL,
@@ -91,8 +102,65 @@ class NovaStorage:
 
                 CREATE INDEX IF NOT EXISTS idx_activity_timestamp
                     ON activity_logs(timestamp DESC);
+
+                CREATE TABLE IF NOT EXISTS memories (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    source_conversation_id TEXT,
+                    confidence REAL NOT NULL DEFAULT 1.0,
+                    embedding_model TEXT NOT NULL,
+                    embedding_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    expires_at TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_memories_owner_updated
+                    ON memories(owner_id, updated_at DESC);
                 """
             )
+
+            # Safe non-breaking migration for existing Phase 1–2 SQLite databases
+            if "owner_id" not in self._table_columns(conn, "conversations"):
+                conn.execute(
+                    "ALTER TABLE conversations ADD COLUMN owner_id TEXT NOT NULL "
+                    "DEFAULT 'local_operator';"
+                )
+            if "owner_id" not in self._table_columns(conn, "activity_logs"):
+                conn.execute(
+                    "ALTER TABLE activity_logs ADD COLUMN owner_id TEXT NOT NULL "
+                    "DEFAULT 'local_operator';"
+                )
+
+            # Migrate legacy single-row `preferences` table if present
+            legacy_exists = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='preferences';"
+            ).fetchone()
+            if legacy_exists:
+                existing_new = conn.execute(
+                    "SELECT COUNT(*) FROM user_preferences WHERE owner_id = ?;",
+                    (DEFAULT_OWNER_ID,),
+                ).fetchone()[0]
+                if existing_new == 0:
+                    legacy_row = conn.execute(
+                        "SELECT payload_json, updated_at FROM preferences WHERE id = 1;"
+                    ).fetchone()
+                    if legacy_row:
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO user_preferences
+                                (owner_id, payload_json, updated_at)
+                            VALUES (?, ?, ?);
+                            """,
+                            (
+                                DEFAULT_OWNER_ID,
+                                legacy_row["payload_json"],
+                                legacy_row["updated_at"],
+                            ),
+                        )
 
     def ping(self) -> bool:
         try:
@@ -104,9 +172,16 @@ class NovaStorage:
 
     # --- Preferences ---
 
-    def get_preferences(self, default_model: str | None = None) -> UserPreferences:
+    def get_preferences(
+        self,
+        default_model: str | None = None,
+        owner_id: str = DEFAULT_OWNER_ID,
+    ) -> UserPreferences:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT payload_json FROM preferences WHERE id = 1;").fetchone()
+            row = conn.execute(
+                "SELECT payload_json FROM user_preferences WHERE owner_id = ?;",
+                (owner_id,),
+            ).fetchone()
             if not row:
                 return UserPreferences(preferred_model=default_model or "gemini-3.8-flash")
             try:
@@ -114,35 +189,44 @@ class NovaStorage:
             except Exception:
                 return UserPreferences(preferred_model=default_model or "gemini-3.8-flash")
 
-    def save_preferences(self, prefs: UserPreferences) -> UserPreferences:
+    def save_preferences(
+        self,
+        prefs: UserPreferences,
+        owner_id: str = DEFAULT_OWNER_ID,
+    ) -> UserPreferences:
         now = utc_now_iso()
         payload = prefs.model_dump_json()
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO preferences (id, payload_json, updated_at)
-                VALUES (1, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
+                INSERT INTO user_preferences (owner_id, payload_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(owner_id) DO UPDATE SET
                     payload_json = excluded.payload_json,
                     updated_at = excluded.updated_at;
                 """,
-                (payload, now),
+                (owner_id, payload, now),
             )
         return prefs
 
     # --- Conversations ---
 
-    def create_conversation(self, title: str, model: str) -> ConversationSummary:
+    def create_conversation(
+        self,
+        title: str,
+        model: str,
+        owner_id: str = DEFAULT_OWNER_ID,
+    ) -> ConversationSummary:
         conv_id = uuid.uuid4().hex
         now = utc_now_iso()
         clean_title = title.strip()[:120] or "New Conversation"
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO conversations (id, title, model, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?);
+                INSERT INTO conversations (id, owner_id, title, model, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?);
                 """,
-                (conv_id, clean_title, model, now, now),
+                (conv_id, owner_id, clean_title, model, now, now),
             )
         return ConversationSummary(
             id=conv_id,
@@ -155,7 +239,10 @@ class NovaStorage:
         )
 
     def list_conversations(
-        self, query: str | None = None, limit: int = 50
+        self,
+        query: str | None = None,
+        limit: int = 50,
+        owner_id: str = DEFAULT_OWNER_ID,
     ) -> list[ConversationSummary]:
         with self._lock, self._connect() as conn:
             if query and query.strip():
@@ -169,11 +256,11 @@ class NovaStorage:
                          ORDER BY m2.created_at DESC LIMIT 1) AS last_msg
                     FROM conversations c
                     LEFT JOIN messages m ON m.conversation_id = c.id
-                    WHERE c.title LIKE ? OR m.content LIKE ?
+                    WHERE c.owner_id = ? AND (c.title LIKE ? OR m.content LIKE ?)
                     ORDER BY c.updated_at DESC
                     LIMIT ?;
                     """,
-                    (like, like, limit),
+                    (owner_id, like, like, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -184,10 +271,11 @@ class NovaStorage:
                         (SELECT content FROM messages m2 WHERE m2.conversation_id = c.id
                          ORDER BY m2.created_at DESC LIMIT 1) AS last_msg
                     FROM conversations c
+                    WHERE c.owner_id = ?
                     ORDER BY c.updated_at DESC
                     LIMIT ?;
                     """,
-                    (limit,),
+                    (owner_id, limit),
                 ).fetchall()
 
         results: list[ConversationSummary] = []
@@ -208,11 +296,19 @@ class NovaStorage:
             )
         return results
 
-    def get_conversation(self, conversation_id: str) -> ConversationDetail | None:
+    def get_conversation(
+        self,
+        conversation_id: str,
+        owner_id: str = DEFAULT_OWNER_ID,
+    ) -> ConversationDetail | None:
         with self._lock, self._connect() as conn:
             conv = conn.execute(
-                "SELECT id, title, model, created_at, updated_at FROM conversations WHERE id = ?;",
-                (conversation_id,),
+                """
+                SELECT id, title, model, created_at, updated_at
+                FROM conversations
+                WHERE id = ? AND owner_id = ?;
+                """,
+                (conversation_id, owner_id),
             ).fetchone()
             if not conv:
                 return None
@@ -239,12 +335,21 @@ class NovaStorage:
         )
 
     def update_conversation(
-        self, conversation_id: str, *, title: str | None = None, model: str | None = None
+        self,
+        conversation_id: str,
+        *,
+        title: str | None = None,
+        model: str | None = None,
+        owner_id: str = DEFAULT_OWNER_ID,
     ) -> ConversationSummary | None:
         with self._lock, self._connect() as conn:
             existing = conn.execute(
-                "SELECT id, title, model, created_at, updated_at FROM conversations WHERE id = ?;",
-                (conversation_id,),
+                """
+                SELECT id, title, model, created_at, updated_at
+                FROM conversations
+                WHERE id = ? AND owner_id = ?;
+                """,
+                (conversation_id, owner_id),
             ).fetchone()
             if not existing:
                 return None
@@ -256,9 +361,9 @@ class NovaStorage:
                 """
                 UPDATE conversations
                 SET title = ?, model = ?, updated_at = ?
-                WHERE id = ?;
+                WHERE id = ? AND owner_id = ?;
                 """,
-                (new_title, new_model, now, conversation_id),
+                (new_title, new_model, now, conversation_id, owner_id),
             )
             msg_count = conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE conversation_id = ?;",
@@ -284,10 +389,25 @@ class NovaStorage:
             updated_at=now,
         )
 
-    def delete_conversation(self, conversation_id: str) -> bool:
+    def delete_conversation(
+        self,
+        conversation_id: str,
+        owner_id: str = DEFAULT_OWNER_ID,
+    ) -> bool:
         with self._lock, self._connect() as conn:
-            cursor = conn.execute("DELETE FROM conversations WHERE id = ?;", (conversation_id,))
+            cursor = conn.execute(
+                "DELETE FROM conversations WHERE id = ? AND owner_id = ?;",
+                (conversation_id, owner_id),
+            )
             return cursor.rowcount > 0
+
+    def delete_all_conversations(self, owner_id: str = DEFAULT_OWNER_ID) -> int:
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM conversations WHERE owner_id = ?;",
+                (owner_id,),
+            )
+            return int(cursor.rowcount)
 
     def add_message(
         self,
@@ -343,8 +463,19 @@ class NovaStorage:
             created_at=now,
         )
 
-    def delete_message(self, conversation_id: str, message_id: str) -> bool:
+    def delete_message(
+        self,
+        conversation_id: str,
+        message_id: str,
+        owner_id: str = DEFAULT_OWNER_ID,
+    ) -> bool:
         with self._lock, self._connect() as conn:
+            owner_check = conn.execute(
+                "SELECT 1 FROM conversations WHERE id = ? AND owner_id = ?;",
+                (conversation_id, owner_id),
+            ).fetchone()
+            if not owner_check:
+                return False
             cursor = conn.execute(
                 "DELETE FROM messages WHERE id = ? AND conversation_id = ?;",
                 (message_id, conversation_id),
@@ -357,8 +488,18 @@ class NovaStorage:
                 return True
             return False
 
-    def delete_last_assistant_message(self, conversation_id: str) -> bool:
+    def delete_last_assistant_message(
+        self,
+        conversation_id: str,
+        owner_id: str = DEFAULT_OWNER_ID,
+    ) -> bool:
         with self._lock, self._connect() as conn:
+            owner_check = conn.execute(
+                "SELECT 1 FROM conversations WHERE id = ? AND owner_id = ?;",
+                (conversation_id, owner_id),
+            ).fetchone()
+            if not owner_check:
+                return False
             last_msg = conn.execute(
                 """
                 SELECT id, role FROM messages
@@ -390,6 +531,205 @@ class NovaStorage:
             created_at=row["created_at"],
         )
 
+    # --- NOVA Memory (Phase 3) ---
+
+    def create_memory(
+        self,
+        *,
+        owner_id: str,
+        content: str,
+        category: MemoryCategory,
+        source: str,
+        source_conversation_id: str | None,
+        confidence: float,
+        embedding_model: str,
+        embedding: list[float],
+        expires_at: str | None,
+    ) -> MemoryRecord:
+        mem_id = uuid.uuid4().hex
+        now = utc_now_iso()
+        clean_content = content.strip()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO memories (
+                    id, owner_id, content, category, source, source_conversation_id,
+                    confidence, embedding_model, embedding_json, created_at, updated_at, expires_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    mem_id,
+                    owner_id,
+                    clean_content,
+                    category,
+                    source,
+                    source_conversation_id,
+                    confidence,
+                    embedding_model,
+                    json.dumps(embedding),
+                    now,
+                    now,
+                    expires_at,
+                ),
+            )
+        return MemoryRecord(
+            id=mem_id,
+            owner_id=owner_id,
+            content=clean_content,
+            category=category,
+            source=source,
+            source_conversation_id=source_conversation_id,
+            confidence=confidence,
+            embedding_model=embedding_model,
+            created_at=now,
+            updated_at=now,
+            expires_at=expires_at,
+        )
+
+    def _row_to_memory(self, row: sqlite3.Row) -> tuple[MemoryRecord, list[float]]:
+        rec = MemoryRecord(
+            id=row["id"],
+            owner_id=row["owner_id"],
+            content=row["content"],
+            category=row["category"],
+            source=row["source"],
+            source_conversation_id=row["source_conversation_id"],
+            confidence=float(row["confidence"]),
+            embedding_model=row["embedding_model"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            expires_at=row["expires_at"],
+        )
+        vec = [float(x) for x in json.loads(row["embedding_json"] or "[]")]
+        return rec, vec
+
+    def list_memories_with_vectors(
+        self,
+        *,
+        owner_id: str = DEFAULT_OWNER_ID,
+        category: str | None = None,
+    ) -> list[tuple[MemoryRecord, list[float]]]:
+        now = utc_now_iso()
+        with self._lock, self._connect() as conn:
+            # Automatically purge expired memories so deleted/expired entries never resurface
+            conn.execute(
+                """
+                DELETE FROM memories
+                WHERE owner_id = ? AND expires_at IS NOT NULL AND expires_at <= ?;
+                """,
+                (owner_id, now),
+            )
+            if category:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM memories
+                    WHERE owner_id = ? AND category = ?
+                    ORDER BY updated_at DESC;
+                    """,
+                    (owner_id, category),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM memories
+                    WHERE owner_id = ?
+                    ORDER BY updated_at DESC;
+                    """,
+                    (owner_id,),
+                ).fetchall()
+        return [self._row_to_memory(r) for r in rows]
+
+    def get_memory(
+        self, memory_id: str, owner_id: str = DEFAULT_OWNER_ID
+    ) -> tuple[MemoryRecord, list[float]] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM memories WHERE id = ? AND owner_id = ?;",
+                (memory_id, owner_id),
+            ).fetchone()
+            if not row:
+                return None
+            return self._row_to_memory(row)
+
+    def update_memory(
+        self,
+        memory_id: str,
+        *,
+        owner_id: str,
+        content: str | None = None,
+        category: MemoryCategory | None = None,
+        confidence: float | None = None,
+        embedding_model: str | None = None,
+        embedding: list[float] | None = None,
+    ) -> MemoryRecord | None:
+        with self._lock, self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM memories WHERE id = ? AND owner_id = ?;",
+                (memory_id, owner_id),
+            ).fetchone()
+            if not existing:
+                return None
+
+            new_content = content.strip() if content is not None else existing["content"]
+            new_category = category if category is not None else existing["category"]
+            new_conf = confidence if confidence is not None else float(existing["confidence"])
+            new_emb_model = embedding_model or existing["embedding_model"]
+            new_emb_json = (
+                json.dumps(embedding) if embedding is not None else existing["embedding_json"]
+            )
+            now = utc_now_iso()
+
+            conn.execute(
+                """
+                UPDATE memories
+                SET content = ?, category = ?, confidence = ?,
+                    embedding_model = ?, embedding_json = ?, updated_at = ?
+                WHERE id = ? AND owner_id = ?;
+                """,
+                (
+                    new_content,
+                    new_category,
+                    new_conf,
+                    new_emb_model,
+                    new_emb_json,
+                    now,
+                    memory_id,
+                    owner_id,
+                ),
+            )
+            updated = conn.execute(
+                "SELECT * FROM memories WHERE id = ? AND owner_id = ?;",
+                (memory_id, owner_id),
+            ).fetchone()
+            assert updated is not None
+            return self._row_to_memory(updated)[0]
+
+    def delete_memory(self, memory_id: str, owner_id: str = DEFAULT_OWNER_ID) -> bool:
+        """Hard-delete memory record and its stored embedding vector simultaneously."""
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM memories WHERE id = ? AND owner_id = ?;",
+                (memory_id, owner_id),
+            )
+            return cursor.rowcount > 0
+
+    def delete_all_memories(self, owner_id: str = DEFAULT_OWNER_ID) -> int:
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM memories WHERE owner_id = ?;",
+                (owner_id,),
+            )
+            return int(cursor.rowcount)
+
+    def count_memories(self, owner_id: str = DEFAULT_OWNER_ID) -> int:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM memories WHERE owner_id = ?;",
+                (owner_id,),
+            ).fetchone()
+            return int(row[0] if row else 0)
+
     # --- Activity Audit Logs ---
 
     def log_activity(
@@ -400,6 +740,7 @@ class NovaStorage:
         status: str = "success",
         agent_id: str = "nova_core",
         actor: str = "local_user",
+        owner_id: str = DEFAULT_OWNER_ID,
         metadata: dict | None = None,
     ) -> ActivityLogItem:
         entry = ActivityLogItem(
@@ -416,12 +757,13 @@ class NovaStorage:
             conn.execute(
                 """
                 INSERT INTO activity_logs (
-                    id, timestamp, actor, agent_id, action, status, detail, metadata_json
+                    id, owner_id, timestamp, actor, agent_id, action, status, detail, metadata_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     entry.id,
+                    owner_id,
                     entry.timestamp,
                     entry.actor,
                     entry.agent_id,
@@ -433,17 +775,25 @@ class NovaStorage:
             )
         return entry
 
-    def list_activity(self, limit: int = 50) -> tuple[list[ActivityLogItem], int]:
+    def list_activity(
+        self, limit: int = 50, owner_id: str = DEFAULT_OWNER_ID
+    ) -> tuple[list[ActivityLogItem], int]:
         with self._lock, self._connect() as conn:
-            total = int(conn.execute("SELECT COUNT(*) FROM activity_logs;").fetchone()[0])
+            total = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM activity_logs WHERE owner_id = ?;",
+                    (owner_id,),
+                ).fetchone()[0]
+            )
             rows = conn.execute(
                 """
                 SELECT id, timestamp, actor, agent_id, action, status, detail, metadata_json
                 FROM activity_logs
+                WHERE owner_id = ?
                 ORDER BY timestamp DESC, rowid DESC
                 LIMIT ?;
                 """,
-                (limit,),
+                (owner_id, limit),
             ).fetchall()
         items = [
             ActivityLogItem(

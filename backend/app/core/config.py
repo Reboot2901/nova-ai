@@ -105,7 +105,7 @@ class Settings(BaseSettings):
         default="development", alias="NOVA_ENV"
     )
     nova_app_name: str = Field(default="NOVA AI", alias="NOVA_APP_NAME")
-    nova_version: str = Field(default="1.0.0-phase2", alias="NOVA_VERSION")
+    nova_version: str = Field(default="1.0.0-phase3", alias="NOVA_VERSION")
     nova_host: str = Field(default="127.0.0.1", alias="NOVA_HOST")
     nova_port: int = Field(default=8000, alias="NOVA_PORT")
     nova_log_level: str = Field(default="INFO", alias="NOVA_LOG_LEVEL")
@@ -119,6 +119,9 @@ class Settings(BaseSettings):
 
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
     nova_default_model: str = Field(default="gemini-3.8-flash", alias="NOVA_DEFAULT_MODEL")
+    nova_embedding_model: str = Field(
+        default="gemini-embedding-001", alias="NOVA_EMBEDDING_MODEL"
+    )
     nova_max_output_tokens: int = Field(default=4096, alias="NOVA_MAX_OUTPUT_TOKENS")
     nova_request_timeout_seconds: int = Field(default=60, alias="NOVA_REQUEST_TIMEOUT_SECONDS")
 
@@ -128,11 +131,37 @@ class Settings(BaseSettings):
     )
 
     firebase_project_id: str | None = Field(default=None, alias="FIREBASE_PROJECT_ID")
+    google_application_credentials: str | None = Field(
+        default=None, alias="GOOGLE_APPLICATION_CREDENTIALS"
+    )
+    firebase_auth_emulator_host: str | None = Field(
+        default=None, alias="FIREBASE_AUTH_EMULATOR_HOST"
+    )
+    firestore_emulator_host: str | None = Field(default=None, alias="FIRESTORE_EMULATOR_HOST")
+    nova_auth_required: bool = Field(default=False, alias="NOVA_AUTH_REQUIRED")
+    nova_allowed_user_emails: str = Field(default="", alias="NOVA_ALLOWED_USER_EMAILS")
     nova_companion_url: str | None = Field(default=None, alias="NOVA_COMPANION_URL")
 
     @property
     def allowed_origins_list(self) -> list[str]:
         return [o.strip() for o in self.nova_allowed_origins.split(",") if o.strip()]
+
+    @property
+    def allowed_user_emails_set(self) -> set[str]:
+        return {
+            e.strip().lower() for e in self.nova_allowed_user_emails.split(",") if e.strip()
+        }
+
+    @property
+    def firebase_configured(self) -> bool:
+        return bool(
+            self.firebase_project_id
+            and (
+                self.google_application_credentials
+                or self.firebase_auth_emulator_host
+                or self.firestore_emulator_host
+            )
+        )
 
     @property
     def effective_gemini_api_key(self) -> str | None:

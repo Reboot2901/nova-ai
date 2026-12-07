@@ -8,19 +8,18 @@ interface SecurityPageProps {
 
 const PHASE_1_CONTROLS = [
   'Server-side secret isolation: GEMINI_API_KEY is never exposed to the React bundle.',
-  'Restricted CORS allowlist bound to explicit local development origins.',
-  'Sliding-window per-IP rate limiting and maximum payload size enforcement.',
-  'Pydantic v2 schema validation and filename/extension allowlisting for attachments.',
+  'Restricted CORS allowlist, per-IP sliding-window rate limiting & payload size caps.',
+  'Pydantic v2 schema validation & safe attachment/audio MIME allowlists.',
   'Prompt-injection delimiters (<untrusted_attachment>) around uploaded file previews.',
-  'Secret-redacting backend log filter stripping Google keys, API tokens, and Bearer headers.',
-  'Deny-by-default placeholder Firebase Firestore & Storage security rules committed.',
+  'Secret-redacting log filter stripping Google, Vertex (AQ.*), OpenAI, and Bearer tokens.',
+  'Phase 2 Voice privacy: zero raw-audio disk retention, cloud-speech toggle & explicit wake-word consent.',
+  'Phase 3 Auth & Memory: Firebase Admin ID token verification, email allowlist, owner-scoped storage, memory secret/poisoning guards & restrictive Firestore/Storage rules.',
 ];
 
 const UPCOMING_CONTROLS = [
-  { phase: 'Phase 3', title: 'Firebase Auth & Backend ID Token Verification' },
-  { phase: 'Phase 3', title: 'Authorised Account Allowlist & Tested Firestore Ownership Rules' },
   { phase: 'Phase 4', title: 'Loopback-Only Authenticated Windows Companion & Path Sandboxing' },
   { phase: 'Phase 5', title: 'Least-Privilege Google OAuth & Untrusted Email Isolation' },
+  { phase: 'Phase 6', title: 'Deterministic Multi-Agent Permission Engine & RAG Injection Guards' },
   { phase: 'Phase 7', title: 'Human-in-the-Loop Approval Centre & Global Emergency Stop' },
 ];
 
@@ -52,10 +51,19 @@ export function SecurityPage({ readiness }: SecurityPageProps) {
         <div className="nova-glass rounded-2xl p-4 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#E6F1FF]">Authentication</span>
-            <StatusBadge status="unconfigured" label="Phase 3 Pending" />
+            {(() => {
+              const authCheck = readiness?.checks.find((c) => c.key === 'authentication');
+              return (
+                <StatusBadge
+                  status={authCheck?.status ?? 'local_dev'}
+                  label={authCheck?.display_status ?? 'Local Dev'}
+                />
+              );
+            })()}
           </div>
           <p className="text-xs text-[#94A3B8]">
-            Local loopback single-user mode active. Bind only to 127.0.0.1 until Phase 3 Firebase Auth is enabled.
+            {readiness?.checks.find((c) => c.key === 'authentication')?.detail ||
+              'Server-side Firebase ID token validation & allowlist ready; local loopback mode active when unconfigured.'}
           </p>
         </div>
 
