@@ -14,6 +14,8 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Volume2,
+  Zap,
 } from 'lucide-react';
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type {
@@ -25,6 +27,7 @@ import type {
   SystemReadinessResponse,
   UserPreferences,
 } from '../types/nova';
+import { novaApi } from '../services/api';
 import { NovaCore } from '../components/core/NovaCore';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { formatRelativeTime, getTimeOfDayGreeting } from '../utils/navigation';
@@ -41,7 +44,10 @@ interface CommandCentrePageProps {
   coreState: NovaCoreState;
   audioLevels: number[];
   micActive: boolean;
+  handsFreeActive: boolean;
   onToggleVoice: () => void;
+  onToggleHandsFree: () => Promise<void>;
+  onSpeak: (text: string) => Promise<void>;
   onNavigate: (module: NavModuleId) => void;
   onQuickPrompt: (prompt: string) => void;
   onOpenConversation: (id: string) => void;
@@ -49,20 +55,20 @@ interface CommandCentrePageProps {
 
 const QUICK_COMMANDS = [
   {
-    label: 'Daily Planning Prompt',
-    prompt: 'Help me structure my top 3 priorities and time blocks for today.',
+    label: 'Start Morning Briefing',
+    prompt: 'Start my morning briefing',
   },
   {
-    label: 'Cybersecurity Triage Guide',
-    prompt: 'Give me a concise SOC triage checklist for investigating anomalous logins.',
+    label: 'Check PC Health & Battery',
+    prompt: 'Check my CPU, RAM, and battery health',
   },
   {
-    label: 'Python Architecture Review',
-    prompt: 'What are the best practices for structuring a modular FastAPI + React monorepo?',
+    label: 'Open Calculator',
+    prompt: 'Open Calculator',
   },
   {
-    label: 'Study Plan Generator',
-    prompt: 'Build a focused 7-day study schedule for CompTIA Security+ fundamentals.',
+    label: 'Add Task Tomorrow',
+    prompt: 'Remind me to review ISO 27001 controls tomorrow',
   },
 ];
 
@@ -94,7 +100,10 @@ export function CommandCentrePage({
   coreState,
   audioLevels,
   micActive,
+  handsFreeActive,
   onToggleVoice,
+  onToggleHandsFree,
+  onSpeak,
   onNavigate,
   onQuickPrompt,
   onOpenConversation,
@@ -102,6 +111,8 @@ export function CommandCentrePage({
   const [now, setNow] = useState(() => new Date());
   const [quickInput, setQuickInput] = useState('');
   const [showWidgetMenu, setShowWidgetMenu] = useState(false);
+  const [activatingRoutines, setActivatingRoutines] = useState(false);
+  const [routineNotice, setRoutineNotice] = useState<string | null>(null);
   const [widgets, setWidgets] = useState<WidgetPrefs>(() => {
     try {
       const saved = window.localStorage.getItem('nova_dashboard_widgets_v1');
@@ -135,6 +146,25 @@ export function CommandCentrePage({
     if (!trimmed) return;
     setQuickInput('');
     onQuickPrompt(trimmed);
+  };
+
+  const handleActivateRoutines = async () => {
+    if (activatingRoutines) return;
+    setActivatingRoutines(true);
+    setRoutineNotice(null);
+    try {
+      const res = await novaApi.activateAutonomousRoutines();
+      setRoutineNotice(res.message);
+      if (preferences.voice_enabled && !preferences.voice_muted) {
+        void onSpeak(res.message);
+      }
+    } catch (err) {
+      setRoutineNotice(
+        err instanceof Error ? err.message : 'Unable to activate autonomous routines.',
+      );
+    } finally {
+      setActivatingRoutines(false);
+    }
   };
 
   // Real data breakdown of the 12 registered agents by rollout phase
@@ -214,7 +244,8 @@ export function CommandCentrePage({
                 </h1>
                 <p className="text-xs sm:text-sm text-[#94A3B8] mt-1">
                   Model: <span className="text-[#67E8F9] font-mono">{preferences.preferred_model}</span>
-                  {' · '}Storage: <span className="text-[#E6F1FF]">Local SQLite (Phase 1)</span>
+                  {' · '}Voice: <span className="text-[#E6F1FF]">{preferences.voice_auto_speak && !preferences.voice_muted ? 'Auto-Speak ON' : 'Muted'}</span>
+                  {' · '}Autonomous Actions: <span className="text-[#86EFAC]">Active</span>
                 </p>
               </div>
 
@@ -307,6 +338,39 @@ export function CommandCentrePage({
                   </button>
                 </div>
               </div>
+
+              {/* Autonomous Voice Auto-Pilot & Routine Controls */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void onToggleHandsFree()}
+                  data-testid="command-centre-autopilot"
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    handsFreeActive
+                      ? 'bg-[#22C55E]/20 hover:bg-[#22C55E]/30 text-[#86EFAC] border-[#22C55E]/50'
+                      : 'bg-[#00D9FF]/15 hover:bg-[#00D9FF]/25 text-[#67E8F9] border-[#00D9FF]/40'
+                  }`}
+                >
+                  <Volume2 className={`w-4 h-4 ${handsFreeActive ? 'animate-pulse' : ''}`} />
+                  {handsFreeActive ? 'Auto-Pilot Voice Active (Click to Stop)' : 'Start Hands-Free Auto-Pilot'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={activatingRoutines}
+                  onClick={() => void handleActivateRoutines()}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium bg-[#111C2E] hover:bg-slate-800 text-[#E6F1FF] border border-slate-700 hover:border-[#00D9FF]/40 cursor-pointer disabled:opacity-50"
+                >
+                  <Zap className="w-3.5 h-3.5 text-[#00D9FF]" />
+                  {activatingRoutines ? 'Activating...' : 'Activate Daily Autonomous Routines'}
+                </button>
+              </div>
+
+              {routineNotice && (
+                <div className="rounded-xl bg-[#22C55E]/10 border border-[#22C55E]/35 px-3 py-2 text-xs text-[#86EFAC]">
+                  {routineNotice}
+                </div>
+              )}
 
               {/* Quick Command Pills */}
               <div className="flex flex-wrap gap-2">
@@ -410,7 +474,7 @@ export function CommandCentrePage({
               </div>
               <p className="text-xs text-[#94A3B8] mb-4">
                 {agentsData
-                  ? `${agentsData.active_count} of ${agentsData.total_count} agents active (NOVA Core online in Phase 1; 11 specialised agents scheduled across Phases 4–8).`
+                  ? `${agentsData.active_count} of ${agentsData.total_count} specialised agents active across NOVA AI V2.0.`
                   : 'Loading registered NOVA agents...'}
               </p>
 
@@ -554,31 +618,31 @@ export function CommandCentrePage({
           {[
             {
               id: 'my-day' as NavModuleId,
-              title: 'Daily Agenda & Meetings',
-              phase: 'Phase 5',
+              title: 'Daily Agenda & Briefings',
+              phase: 'Live',
               icon: Calendar,
-              text: 'Google Calendar & My Day briefings activate in Phase 5. Zero fabricated events shown.',
+              text: 'Live daily briefings, pending priorities, reflections, and voice readouts.',
             },
             {
               id: 'tasks-reminders' as NavModuleId,
               title: 'Priority Tasks & Reminders',
-              phase: 'Phase 5',
+              phase: 'Live',
               icon: CheckSquare,
-              text: 'Persistent Firestore tasks & timezone reminders activate in Phase 5.',
+              text: 'Natural-language task creation & timezone reminders controllable by voice.',
             },
             {
               id: 'system-monitor' as NavModuleId,
               title: 'Windows System Health',
-              phase: 'Phase 4',
+              phase: 'Live',
               icon: Cpu,
-              text: 'Real CPU, RAM, disk, and battery metrics connect via the Phase 4 desktop companion.',
+              text: 'Real CPU, RAM, disk, battery telemetry and allowlisted app launching.',
             },
             {
               id: 'approval-centre' as NavModuleId,
-              title: 'Pending Approvals',
-              phase: 'Phase 7',
+              title: 'Approvals & Emergency Stop',
+              phase: 'Live',
               icon: ShieldCheck,
-              text: 'Human-in-the-loop sensitive action approvals and Emergency Stop activate in Phase 7.',
+              text: 'Human-in-the-loop approval gate for sensitive external actions and instant stop.',
             },
           ].map((slot) => {
             const Icon = slot.icon;

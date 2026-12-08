@@ -31,6 +31,7 @@ from app.security.middleware import (
 )
 from app.services.ai_providers import ProviderRegistry
 from app.services.auto_engine import AutoApprovalEngine
+from app.services.autonomous_executor import AutonomousActionExecutor
 from app.services.docs_rag import DocsRAGStore
 from app.services.gemini_service import GeminiService
 from app.services.memory_service import MemoryService
@@ -83,6 +84,15 @@ def create_app(
     resolved_mobility = MobilitySyncService(resolved_settings.resolved_sqlite_path)
     resolved_providers = ProviderRegistry(
         gemini=resolved_gemini, ollama=resolved_ollama, settings=resolved_settings
+    )
+    resolved_autonomous = AutonomousActionExecutor(
+        storage=resolved_storage,
+        auto_engine=resolved_auto_engine,
+        personal=resolved_personal,
+        companion=resolved_companion,
+        docs=resolved_docs,
+        orchestrator=resolved_orchestrator,
+        mobility=resolved_mobility,
     )
 
     @asynccontextmanager
@@ -153,6 +163,7 @@ def create_app(
     app.state.ollama = resolved_ollama
     app.state.mobility = resolved_mobility
     app.state.providers = resolved_providers
+    app.state.autonomous_executor = resolved_autonomous
     app.state.started_at = time.monotonic()
 
     # Security middlewares (order matters: CORS wraps responses cleanly)
@@ -182,9 +193,7 @@ def create_app(
         return JSONResponse(status_code=exc.status_code, content={"error": error_body})
 
     @app.exception_handler(RequestValidationError)
-    async def validation_exception_handler(
-        _: Request, exc: RequestValidationError
-    ) -> JSONResponse:
+    async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(
             status_code=422,
             content={

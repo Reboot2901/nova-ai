@@ -388,3 +388,32 @@ export interface ActivityLogResponse {
   items: ActivityLogItem[];
   total: number;
 }
+
+export interface AutonomousActionItem {
+  tool: string;
+  label: string;
+  status: 'success' | 'queued_approval' | 'blocked' | 'offline' | 'info' | 'error';
+  detail: string;
+  approval_id?: string | null;
+  data?: Record<string, unknown> | null;
+}
+
+export interface StreamActionEvent {
+  intent: string;
+  actions: AutonomousActionItem[];
+  navigate_to?: NavModuleId | null;
+  client_command?: string | null;
+  spoken_reply?: string | null;
+}
+
+export interface AutonomousExecuteResponse {
+  handled: boolean;
+  action: string;
+  intent: string;
+  spoken_reply: string | null;
+  full_reply: string | null;
+  navigate_to: NavModuleId | null;
+  client_command: string | null;
+  actions: AutonomousActionItem[];
+  data?: Record<string, unknown> | null;
+}

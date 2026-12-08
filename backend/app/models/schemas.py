@@ -315,6 +315,7 @@ class ChatRequest(BaseModel):
     attachments: list[AttachmentContext] = Field(default_factory=list, max_length=5)
     temporary: bool = False
     reuse_last_user_message: bool = False
+    autonomous_actions: bool = True
     history: list[dict[str, str]] = Field(default_factory=list, max_length=24)
 
 
@@ -337,6 +338,11 @@ class AITestConnectionRequest(BaseModel):
 
 class VoiceCommandRequest(BaseModel):
     transcript: str = Field(min_length=1, max_length=1000)
+
+
+class AutonomousExecuteRequest(BaseModel):
+    command: str = Field(min_length=1, max_length=4000)
+    allow_compound: bool = True
 
 
 class ActivityLogItem(BaseModel):

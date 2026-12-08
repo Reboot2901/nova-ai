@@ -11,9 +11,12 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import type {
+  AutonomousActionItem,
   ConversationDetail,
+  NavModuleId,
   NovaCoreState,
   UserPreferences,
   VoiceConfigResponse,
@@ -45,8 +48,21 @@ interface VoiceAssistantPageProps {
   onSavePreferences: (next: UserPreferences) => Promise<void>;
   onConversationsChanged: () => Promise<void>;
   onActivityChanged: () => Promise<void>;
+  onNavigate?: (module: NavModuleId) => void;
+  onClientCommand?: (command: string) => void;
+  onGovernanceChanged?: () => void;
+  handsFreeActive?: boolean;
+  onToggleHandsFree?: () => Promise<void>;
   lastVoiceTranscript: { text: string; provider: string; isExternal: boolean; seq: number } | null;
 }
+
+const VOICE_AUTONOMOUS_PRESETS = [
+  'Start my morning briefing',
+  'Check my CPU, RAM, and battery',
+  'Open Calculator',
+  'Remind me to review ISO 27001 tomorrow',
+  'Automate every day at 8am run my morning briefing',
+];
 
 export function VoiceAssistantPage({
   preferences,
@@ -70,6 +86,11 @@ export function VoiceAssistantPage({
   onSavePreferences,
   onConversationsChanged,
   onActivityChanged,
+  onNavigate,
+  onClientCommand,
+  onGovernanceChanged,
+  handsFreeActive = false,
+  onToggleHandsFree,
   lastVoiceTranscript,
 }: VoiceAssistantPageProps) {
   const [voiceConversation, setVoiceConversation] = useState<ConversationDetail | null>(null);
@@ -78,20 +99,22 @@ export function VoiceAssistantPage({
   const [pipelineError, setPipelineError] = useState<string | null>(null);
   const [showWakeConsent, setShowWakeConsent] = useState(false);
   const [manualText, setManualText] = useState('');
+  const [executedActions, setExecutedActions] = useState<AutonomousActionItem[]>([]);
 
   const lastHandledSeqRef = useRef<number>(0);
   const chatAbortRef = useRef<AbortController | null>(null);
-  const continuousRef = useRef(preferences.voice_continuous_mode);
+  const continuousRef = useRef(preferences.voice_continuous_mode || handsFreeActive);
 
   useEffect(() => {
-    continuousRef.current = preferences.voice_continuous_mode;
-  }, [preferences.voice_continuous_mode]);
+    continuousRef.current = preferences.voice_continuous_mode || handsFreeActive;
+  }, [preferences.voice_continuous_mode, handsFreeActive]);
 
   const sendVoiceTurn = async (spokenText: string) => {
     const trimmed = spokenText.trim();
     if (!trimmed || thinking) return;
 
     setPipelineError(null);
+    setExecutedActions([]);
     setThinking(true);
     setStreamingReply('');
 
@@ -104,6 +127,7 @@ export function VoiceAssistantPage({
         conversation_id: convId,
         message: trimmed,
         model: preferences.preferred_model,
+        autonomous_actions: true,
       },
       {
         onMeta: (meta) => {
@@ -120,6 +144,21 @@ export function VoiceAssistantPage({
             };
           });
         },
+        onAction: (actEv) => {
+          if (actEv.actions?.length) {
+            setExecutedActions(actEv.actions);
+          }
+          if (actEv.client_command) {
+            onClientCommand?.(actEv.client_command);
+          }
+          if (
+            actEv.actions?.some(
+              (a) => a.status === 'queued_approval' || a.tool === 'emergency_stop',
+            )
+          ) {
+            onGovernanceChanged?.();
+          }
+        },
         onDelta: (delta) => {
           setStreamingReply((prev) => prev + delta);
         },
@@ -134,9 +173,22 @@ export function VoiceAssistantPage({
                 : prev,
             );
             await Promise.all([onConversationsChanged(), onActivityChanged()]);
-            if (preferences.voice_enabled && preferences.voice_auto_speak && !preferences.voice_muted) {
-              await onSpeak(done.assistant_message.content);
-              if (continuousRef.current && preferences.voice_enabled) {
+            if (done.navigate_to && done.navigate_to !== 'voice-assistant') {
+              onNavigate?.(done.navigate_to);
+            }
+            const speakable = done.spoken_reply || done.assistant_message.content;
+            if (
+              preferences.voice_enabled &&
+              preferences.voice_auto_speak &&
+              !preferences.voice_muted &&
+              done.client_command !== 'mute_voice'
+            ) {
+              await onSpeak(speakable);
+              if (
+                continuousRef.current &&
+                preferences.voice_enabled &&
+                done.client_command !== 'stop_listening'
+              ) {
                 void onStartListening();
               }
             }
@@ -326,7 +378,7 @@ export function VoiceAssistantPage({
               sublabel={
                 activeTtsProvider ||
                 activeSttProvider ||
-                `Shortcut: Alt+V · Language: ${preferences.voice_language}`
+                `${aiConfigured ? 'Autonomous Actions + Gemini' : 'Autonomous Local Actions'} · Alt+V · ${preferences.voice_language}`
               }
             />
 
@@ -365,8 +417,39 @@ export function VoiceAssistantPage({
               </div>
             )}
 
+            {/* Executed Autonomous Actions */}
+            {executedActions.length > 0 && (
+              <div className="w-full rounded-xl bg-[#22C55E]/10 border border-[#22C55E]/30 p-3 text-left flex flex-wrap items-center gap-2">
+                <Zap className="w-4 h-4 text-[#00D9FF] shrink-0" />
+                <span className="text-[11px] font-semibold text-[#67E8F9]">Executed Autonomously:</span>
+                {executedActions.map((act, idx) => (
+                  <span
+                    key={`${act.tool}-${idx}`}
+                    title={act.detail}
+                    className="px-2.5 py-0.5 rounded-full text-[11px] bg-[#070B14]/80 border border-[#00D9FF]/30 text-[#E6F1FF]"
+                  >
+                    {act.label}
+                  </span>
+                ))}
+              </div>
+            )}
+
             {/* Primary Controls */}
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              {onToggleHandsFree && (
+                <button
+                  type="button"
+                  onClick={() => void onToggleHandsFree()}
+                  className={`inline-flex items-center gap-2 px-5 py-3 rounded-2xl font-semibold text-sm transition-colors cursor-pointer border ${
+                    handsFreeActive
+                      ? 'bg-[#22C55E]/20 hover:bg-[#22C55E]/30 text-[#86EFAC] border-[#22C55E]/50'
+                      : 'bg-[#00D9FF]/15 hover:bg-[#00D9FF]/25 text-[#67E8F9] border-[#00D9FF]/40'
+                  }`}
+                >
+                  <Zap className={`w-4 h-4 ${handsFreeActive ? 'animate-pulse' : ''}`} />
+                  {handsFreeActive ? 'Stop Auto-Pilot Voice' : 'Start Auto-Pilot Voice'}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={!preferences.voice_enabled || voiceStage === 'transcribing'}
@@ -454,18 +537,33 @@ export function VoiceAssistantPage({
                 type="text"
                 value={manualText}
                 onChange={(e) => setManualText(e.target.value)}
-                disabled={thinking || !aiConfigured}
-                placeholder="Or type a command here to test NOVA's spoken voice response..."
+                disabled={thinking}
+                placeholder="Type any command (e.g. 'Open Calculator', 'Check my CPU', 'Start my morning briefing')..."
                 className="flex-1 min-w-0 rounded-xl bg-[#070B14]/85 border border-slate-800 focus:border-[#00D9FF]/60 px-3.5 py-2 text-xs sm:text-sm text-[#E6F1FF] placeholder:text-[#94A3B8]/70"
               />
               <button
                 type="submit"
-                disabled={!manualText.trim() || thinking || !aiConfigured}
+                disabled={!manualText.trim() || thinking}
                 className="px-4 py-2 rounded-xl bg-[#00D9FF]/15 hover:bg-[#00D9FF]/25 text-[#67E8F9] border border-[#00D9FF]/35 text-xs font-semibold cursor-pointer disabled:opacity-45"
               >
-                Ask &amp; Speak
+                Execute &amp; Speak
               </button>
             </form>
+
+            {/* One-Click Autonomous Voice Commands */}
+            <div className="w-full flex flex-wrap gap-1.5 pt-1">
+              {VOICE_AUTONOMOUS_PRESETS.map((cmd) => (
+                <button
+                  key={cmd}
+                  type="button"
+                  disabled={thinking}
+                  onClick={() => void sendVoiceTurn(cmd)}
+                  className="text-[11px] px-2.5 py-1 rounded-lg bg-[#070B14]/75 hover:bg-[#00D9FF]/15 text-[#94A3B8] hover:text-[#67E8F9] border border-slate-800 hover:border-[#00D9FF]/35 transition-colors cursor-pointer disabled:opacity-45"
+                >
+                  {cmd}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Voice Transcript History with Deletion */}

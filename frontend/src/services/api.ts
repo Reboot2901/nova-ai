@@ -5,6 +5,8 @@ import type {
   AITestConnectionResponse,
   AttachmentContext,
   AuthStatusResponse,
+  AutonomousActionItem,
+  AutonomousExecuteResponse,
   ConversationDetail,
   ConversationSummary,
   HealthResponse,
@@ -14,8 +16,10 @@ import type {
   MemoryRecord,
   MessageRecord,
   ModelsResponse,
+  NavModuleId,
   RecalledMemoryItem,
   RoutingMode,
+  StreamActionEvent,
   SystemReadinessResponse,
   TranscribeResponse,
   UserPreferences,
@@ -836,6 +840,17 @@ export const novaApi = {
     });
   },
   getActivity: (limit = 50) => requestJson<ActivityLogResponse>(`/api/v1/activity?limit=${limit}`),
+  executeAutonomousCommand: (command: string, allowCompound = true) =>
+    requestJson<AutonomousExecuteResponse>('/api/v1/autonomous/execute', {
+      method: 'POST',
+      body: JSON.stringify({ command, allow_compound: allowCompound }),
+    }),
+  activateAutonomousRoutines: () =>
+    requestJson<{
+      activated: Array<{ id: string; name: string; schedule_value: string }>;
+      already_active: string[];
+      message: string;
+    }>('/api/v1/autonomous/activate-routines', { method: 'POST' }),
 };
 
 export interface StreamStatusEvent {
@@ -862,6 +877,7 @@ export interface StreamHandlers {
     remember_suggestion?: string | null;
   }) => void;
   onStatus?: (status: StreamStatusEvent) => void;
+  onAction?: (actionEvent: StreamActionEvent) => void;
   onDelta: (text: string, model?: string) => void;
   onDone: (payload: {
     conversation_id: string;
@@ -872,6 +888,10 @@ export interface StreamHandlers {
     fallback_used?: boolean;
     fallback_reason?: string | null;
     retry_count?: number;
+    spoken_reply?: string | null;
+    navigate_to?: NavModuleId | null;
+    client_command?: string | null;
+    actions?: AutonomousActionItem[];
     assistant_message: MessageRecord | null;
     stopped?: boolean;
   }) => void;
@@ -961,6 +981,8 @@ async function consumeSseStream(
       );
     } else if (eventName === 'status') {
       handlers.onStatus?.(parsed as unknown as StreamStatusEvent);
+    } else if (eventName === 'action') {
+      handlers.onAction?.(parsed as unknown as StreamActionEvent);
     } else if (eventName === 'delta') {
       if (typeof parsed.text === 'string') {
         handlers.onDelta(parsed.text, typeof parsed.model === 'string' ? parsed.model : undefined);
@@ -1033,6 +1055,7 @@ export async function streamChat(
     attachments?: AttachmentContext[];
     temporary?: boolean;
     reuse_last_user_message?: boolean;
+    autonomous_actions?: boolean;
     history?: Array<{ role: string; content: string }>;
   },
   handlers: StreamHandlers,

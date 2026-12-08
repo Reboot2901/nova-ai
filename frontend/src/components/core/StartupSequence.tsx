@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowRight, RefreshCw, ShieldCheck, SkipForward } from 'lucide-react';
+import { ArrowRight, RefreshCw, ShieldCheck, SkipForward, Volume2 } from 'lucide-react';
 import type { SystemReadinessResponse, UserPreferences } from '../../types/nova';
 import { NovaCore } from './NovaCore';
 import { StatusBadge } from '../common/StatusBadge';
@@ -13,6 +13,8 @@ interface StartupSequenceProps {
   preferences: UserPreferences;
   onRetry: () => void;
   onComplete: () => void;
+  onEnterWithVoice?: () => void;
+  onSpeak?: (text: string) => Promise<void>;
 }
 
 export function StartupSequence({
@@ -22,6 +24,8 @@ export function StartupSequence({
   preferences,
   onRetry,
   onComplete,
+  onEnterWithVoice,
+  onSpeak,
 }: StartupSequenceProps) {
   const [revealedCount, setRevealedCount] = useState(0);
   const totalChecks = readiness?.checks.length ?? 0;
@@ -70,11 +74,16 @@ export function StartupSequence({
     const summary = readiness.ai_configured
       ? 'Your configured systems are ready. How may I assist you today?'
       : 'Core services are online. Configure your Gemini API key to activate AI responses.';
-    const utterance = new SpeechSynthesisUtterance(`Initialising NOVA. ${greeting}. ${summary}`);
-    utterance.rate = 1.0;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
-  }, [readiness, revealedCount, totalChecks, preferences]);
+    const text = `Initialising NOVA. ${greeting}. ${summary}`;
+    if (onSpeak) {
+      void onSpeak(text);
+    } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 1.0;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    }
+  }, [readiness, revealedCount, totalChecks, preferences, onSpeak]);
 
   const coreState = error
     ? 'offline'
@@ -191,14 +200,26 @@ export function StartupSequence({
                 ? 'You can still enter the Command Centre in offline diagnostic mode.'
                 : 'Verifying real service connectivity...'}
           </p>
-          <button
-            type="button"
-            onClick={onComplete}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#00D9FF] hover:bg-[#38BDF8] text-[#070B14] font-semibold text-sm transition-colors cursor-pointer"
-          >
-            Enter Command Centre
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          <div className="w-full sm:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            {onEnterWithVoice && preferences.voice_enabled && (
+              <button
+                type="button"
+                onClick={onEnterWithVoice}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#00D9FF]/15 hover:bg-[#00D9FF]/25 text-[#67E8F9] border border-[#00D9FF]/45 font-semibold text-sm transition-colors cursor-pointer"
+              >
+                <Volume2 className="w-4 h-4" />
+                Enter &amp; Speak (Auto-Pilot)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onComplete}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#00D9FF] hover:bg-[#38BDF8] text-[#070B14] font-semibold text-sm transition-colors cursor-pointer"
+            >
+              Enter Command Centre
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

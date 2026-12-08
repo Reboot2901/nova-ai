@@ -51,6 +51,17 @@ export interface VoiceEngineOptions {
 
 const ZERO_LEVELS = Array.from({ length: 12 }, () => 0);
 
+function cleanMarkdownForSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' Code block omitted for voice playback. ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[#*_~>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 2800);
+}
+
 export function useVoiceEngine({
   preferences,
   aiConfigured,
@@ -477,7 +488,12 @@ export function useVoiceEngine({
           return;
         }
         window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
+        const cleanText = cleanMarkdownForSpeech(text);
+        if (!cleanText) {
+          resolve();
+          return;
+        }
+        const utterance = new SpeechSynthesisUtterance(cleanText);
         utterance.lang = preferences.voice_language || 'en-US';
         utterance.rate = preferences.voice_speed || 1.0;
         utterance.volume = preferences.voice_volume ?? 0.9;

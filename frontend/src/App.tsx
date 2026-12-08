@@ -13,8 +13,11 @@ import {
   Settings,
   Smartphone,
   Square,
+  Volume2,
+  VolumeX,
   Workflow,
   X,
+  Zap,
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type {
@@ -143,6 +146,7 @@ function NovaAppContent() {
     cancelled_runs: number;
   } | null>(null);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+  const [handsFreeActive, setHandsFreeActive] = useState(false);
   const [lastVoiceTranscript, setLastVoiceTranscript] = useState<{
     text: string;
     provider: string;
@@ -330,6 +334,57 @@ function NovaAppContent() {
     onDisableWakeWord: handleDisableWakeWord,
   });
 
+  const handleToggleHandsFree = useCallback(async () => {
+    if (handsFreeActive) {
+      setHandsFreeActive(false);
+      voice.stopSpeaking();
+      voice.killMicrophone();
+      return;
+    }
+    setHandsFreeActive(true);
+    const nextPrefs: UserPreferences = {
+      ...preferences,
+      voice_enabled: true,
+      voice_muted: false,
+      voice_auto_speak: true,
+      voice_continuous_mode: true,
+    };
+    setPreferences(nextPrefs);
+    void handleSavePreferences(nextPrefs).catch(() => {});
+    await voice.speak(
+      `Hello ${preferences.preferred_name}. NOVA autonomous voice mode is active. I am listening.`,
+    );
+    await voice.startListening();
+  }, [handsFreeActive, handleSavePreferences, preferences, voice]);
+
+  const handleClientCommand = useCallback(
+    (cmd: string) => {
+      if (cmd === 'stop_listening') {
+        setHandsFreeActive(false);
+        voice.killMicrophone();
+      } else if (cmd === 'mute_voice') {
+        setHandsFreeActive(false);
+        voice.stopSpeaking();
+        void handleSavePreferences({ ...preferences, voice_muted: true }).catch(() => {});
+      }
+    },
+    [handleSavePreferences, preferences, voice],
+  );
+
+  const handleToggleAutoSpeak = useCallback(() => {
+    const currentlySpeaking = preferences.voice_enabled && preferences.voice_auto_speak && !preferences.voice_muted;
+    const next: UserPreferences = currentlySpeaking
+      ? { ...preferences, voice_muted: true, voice_auto_speak: false }
+      : { ...preferences, voice_enabled: true, voice_muted: false, voice_auto_speak: true };
+    setPreferences(next);
+    void handleSavePreferences(next).catch(() => {});
+  }, [handleSavePreferences, preferences]);
+
+  const handleEnterWithVoice = useCallback(() => {
+    setShowStartup(false);
+    void handleToggleHandsFree();
+  }, [handleToggleHandsFree]);
+
   const handleQuickPrompt = (prompt: string) => {
     setActiveConversationId(null);
     setPendingPrompt(prompt);
@@ -417,6 +472,8 @@ function NovaAppContent() {
         preferences={preferences}
         onRetry={() => void loadBootstrap()}
         onComplete={() => setShowStartup(false)}
+        onEnterWithVoice={handleEnterWithVoice}
+        onSpeak={voice.speak}
       />
     );
   }
@@ -463,11 +520,63 @@ function NovaAppContent() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {/* One-Click Auto-Pilot Hands-Free Voice Mode */}
+            <button
+              type="button"
+              onClick={() => void handleToggleHandsFree()}
+              aria-label={handsFreeActive ? 'Stop Hands-Free Auto-Pilot Voice' : 'Start Hands-Free Auto-Pilot Voice'}
+              title="Auto-Pilot Voice: listen, execute authorised actions, speak answers aloud, and keep listening"
+              data-testid="top-bar-autopilot"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer border transition-colors ${
+                handsFreeActive
+                  ? 'bg-[#22C55E]/20 hover:bg-[#22C55E]/30 text-[#86EFAC] border-[#22C55E]/50'
+                  : 'bg-[#00D9FF]/15 hover:bg-[#00D9FF]/25 text-[#67E8F9] border-[#00D9FF]/40'
+              }`}
+            >
+              <Zap className={`w-3.5 h-3.5 ${handsFreeActive ? 'animate-pulse' : ''}`} />
+              <span className="hidden sm:inline">
+                {handsFreeActive ? 'Auto-Pilot ON' : 'Auto-Pilot'}
+              </span>
+            </button>
+
+            {/* Auto-Speak Output Toggle */}
+            <button
+              type="button"
+              onClick={handleToggleAutoSpeak}
+              aria-label={
+                preferences.voice_auto_speak && !preferences.voice_muted
+                  ? 'Mute NOVA Auto-Speak'
+                  : 'Enable NOVA Auto-Speak'
+              }
+              title={
+                preferences.voice_auto_speak && !preferences.voice_muted
+                  ? 'Auto-Speak ON — NOVA reads replies aloud automatically (click to mute)'
+                  : 'Auto-Speak Muted — click to let NOVA speak replies aloud'
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium cursor-pointer border ${
+                preferences.voice_auto_speak && !preferences.voice_muted
+                  ? 'bg-[#0D1525] text-[#67E8F9] border-[#00D9FF]/30'
+                  : 'bg-[#0D1525] text-[#94A3B8] border-slate-700'
+              }`}
+            >
+              {preferences.voice_auto_speak && !preferences.voice_muted ? (
+                <Volume2 className="w-3.5 h-3.5" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-[#F59E0B]" />
+              )}
+              <span className="hidden lg:inline">
+                {preferences.voice_auto_speak && !preferences.voice_muted ? 'Speak ON' : 'Muted'}
+              </span>
+            </button>
+
             {/* Persistent Global Mic-Active Indicator + Immediate Mic-Off */}
             {(voice.micActive || voice.wakeWordListening) && (
               <button
                 type="button"
-                onClick={voice.killMicrophone}
+                onClick={() => {
+                  setHandsFreeActive(false);
+                  voice.killMicrophone();
+                }}
                 aria-label="Turn microphone off immediately"
                 data-testid="global-mic-off"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EF4444]/20 hover:bg-[#EF4444]/30 text-[#FCA5A5] border border-[#EF4444]/50 text-xs font-semibold cursor-pointer"
@@ -623,9 +732,12 @@ function NovaAppContent() {
               coreState={effectiveCoreState}
               audioLevels={voice.audioLevels}
               micActive={voice.micActive}
+              handsFreeActive={handsFreeActive}
               onToggleVoice={() =>
                 voice.micActive ? voice.stopListening() : void voice.startListening()
               }
+              onToggleHandsFree={handleToggleHandsFree}
+              onSpeak={voice.speak}
               onNavigate={setActiveModule}
               onQuickPrompt={handleQuickPrompt}
               onOpenConversation={handleOpenConversation}
@@ -649,9 +761,13 @@ function NovaAppContent() {
               onCoreStateChange={setChatCoreState}
               micActive={voice.micActive}
               interimTranscript={voice.interimTranscript}
+              handsFreeActive={handsFreeActive}
               onStartVoice={voice.startListening}
               onStopVoice={voice.stopListening}
               onSpeakText={voice.speak}
+              onNavigate={setActiveModule}
+              onClientCommand={handleClientCommand}
+              onGovernanceChanged={() => void refreshGovernance()}
             />
           )}
 
@@ -673,11 +789,19 @@ function NovaAppContent() {
               onStopListening={voice.stopListening}
               onSpeak={voice.speak}
               onStopSpeaking={voice.stopSpeaking}
-              onKillMicrophone={voice.killMicrophone}
+              onKillMicrophone={() => {
+                setHandsFreeActive(false);
+                voice.killMicrophone();
+              }}
               onClearMicError={voice.clearMicError}
               onSavePreferences={handleSavePreferences}
               onConversationsChanged={refreshConversations}
               onActivityChanged={refreshActivity}
+              onNavigate={setActiveModule}
+              onClientCommand={handleClientCommand}
+              onGovernanceChanged={() => void refreshGovernance()}
+              handsFreeActive={handsFreeActive}
+              onToggleHandsFree={handleToggleHandsFree}
               lastVoiceTranscript={lastVoiceTranscript}
             />
           )}

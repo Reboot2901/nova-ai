@@ -19,13 +19,16 @@ import {
   Trash2,
   Volume2,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AttachmentContext,
+  AutonomousActionItem,
   ConversationDetail,
   ConversationSummary,
   MessageRecord,
   ModelCatalogItem,
+  NavModuleId,
   NovaCoreState,
   ReadinessState,
   RecalledMemoryItem,
@@ -59,16 +62,20 @@ interface ChatPageProps {
   onCoreStateChange: (state: NovaCoreState) => void;
   micActive: boolean;
   interimTranscript: string;
+  handsFreeActive?: boolean;
   onStartVoice: () => Promise<void>;
   onStopVoice: () => void;
   onSpeakText: (text: string) => Promise<void>;
+  onNavigate?: (module: NavModuleId) => void;
+  onClientCommand?: (command: string) => void;
+  onGovernanceChanged?: () => void;
 }
 
 const SUGGESTED_PROMPTS = [
-  'Summarise NOVA AI Phase 1 capabilities and suggest my next milestone.',
-  'Review a Python FastAPI endpoint for input validation and rate-limiting gaps.',
-  'Draft a concise weekly study roadmap for cybersecurity & GRC fundamentals.',
-  'Explain the trade-offs between local SQLite and Cloud Firestore for a personal assistant.',
+  'Start my morning briefing and read my pending tasks aloud.',
+  'Check my PC CPU, RAM, and battery health right now.',
+  'Remind me to review ISO 27001 controls tomorrow.',
+  'Open Calculator via Desktop Companion.',
 ];
 
 export function ChatPage({
@@ -87,9 +94,13 @@ export function ChatPage({
   onCoreStateChange,
   micActive,
   interimTranscript,
+  handsFreeActive = false,
   onStartVoice,
   onStopVoice,
   onSpeakText,
+  onNavigate,
+  onClientCommand,
+  onGovernanceChanged,
 }: ChatPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filteredConversations, setFilteredConversations] = useState<ConversationSummary[]>(conversations);
@@ -130,8 +141,13 @@ export function ChatPage({
   const [rememberSuggestion, setRememberSuggestion] = useState<string | null>(null);
   const [savingMemory, setSavingMemory] = useState(false);
   const [memorySavedNotice, setMemorySavedNotice] = useState<string | null>(null);
+  const [recentActions, setRecentActions] = useState<AutonomousActionItem[]>([]);
 
   const abortRef = useRef<AbortController | null>(null);
+  const handsFreeRef = useRef(handsFreeActive);
+  useEffect(() => {
+    handsFreeRef.current = handsFreeActive;
+  }, [handsFreeActive]);
   const inFlightRef = useRef(false);
   const consumedPendingRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -260,6 +276,7 @@ export function ChatPage({
     setLastFailedPrompt(null);
     setRememberSuggestion(null);
     setMemorySavedNotice(null);
+    setRecentActions([]);
     setIsStreaming(true);
     setStreamingText('');
     setStreamingModel(selectedModel);
@@ -339,6 +356,21 @@ export function ChatPage({
           });
         },
         onStatus: handleStreamStatus,
+        onAction: (actionEv) => {
+          if (actionEv.actions?.length) {
+            setRecentActions(actionEv.actions);
+          }
+          if (actionEv.client_command) {
+            onClientCommand?.(actionEv.client_command);
+          }
+          if (
+            actionEv.actions?.some(
+              (a) => a.status === 'queued_approval' || a.tool === 'emergency_stop',
+            )
+          ) {
+            onGovernanceChanged?.();
+          }
+        },
         onDelta: (delta, modelUsed) => {
           onCoreStateChange('speaking');
           setRetryProgress(null);
@@ -376,6 +408,28 @@ export function ChatPage({
           }
           onAiStatusChanged?.(null);
           await Promise.all([onConversationsChanged(), onActivityChanged()]);
+          const shouldNavigate =
+            done.navigate_to && done.navigate_to !== 'ai-chat' ? done.navigate_to : null;
+          if (shouldNavigate) {
+            onNavigate?.(shouldNavigate);
+          }
+          const speakable = done.spoken_reply || done.assistant_message?.content || '';
+          if (
+            speakable &&
+            preferences.voice_enabled &&
+            preferences.voice_auto_speak &&
+            !preferences.voice_muted &&
+            done.client_command !== 'mute_voice'
+          ) {
+            await onSpeakText(speakable);
+            if (
+              (handsFreeRef.current || preferences.voice_continuous_mode) &&
+              done.client_command !== 'stop_listening' &&
+              preferences.voice_enabled
+            ) {
+              void onStartVoice();
+            }
+          }
         },
         onError: async (err: NovaApiError) => {
           inFlightRef.current = false;
@@ -508,6 +562,14 @@ export function ChatPage({
           }
           onAiStatusChanged?.(null);
           await Promise.all([onConversationsChanged(), onActivityChanged()]);
+          if (
+            done.assistant_message?.content &&
+            preferences.voice_enabled &&
+            preferences.voice_auto_speak &&
+            !preferences.voice_muted
+          ) {
+            await onSpeakText(done.assistant_message.content);
+          }
         },
         onError: async (err) => {
           inFlightRef.current = false;
@@ -970,6 +1032,44 @@ export function ChatPage({
               onClick={() => setFallbackNotice(null)}
               aria-label="Dismiss fallback notice"
               className="text-[#FDE68A]/80 hover:text-[#FDE68A] shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Executed Autonomous Actions Strip */}
+        {recentActions.length > 0 && (
+          <div
+            data-testid="autonomous-actions-strip"
+            className="px-4 py-2.5 bg-[#22C55E]/10 border-b border-[#22C55E]/30 text-xs flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <Zap className="w-3.5 h-3.5 text-[#00D9FF] shrink-0" />
+              <span className="font-semibold text-[#67E8F9]">Autonomous Actions:</span>
+              {recentActions.map((act, idx) => (
+                <span
+                  key={`${act.tool}-${idx}`}
+                  title={act.detail}
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium ${
+                    act.status === 'success'
+                      ? 'bg-[#22C55E]/15 text-[#86EFAC] border-[#22C55E]/35'
+                      : act.status === 'queued_approval'
+                        ? 'bg-[#F59E0B]/15 text-[#FDE68A] border-[#F59E0B]/35'
+                        : act.status === 'blocked' || act.status === 'offline'
+                          ? 'bg-[#EF4444]/15 text-[#FCA5A5] border-[#EF4444]/35'
+                          : 'bg-[#00D9FF]/15 text-[#67E8F9] border-[#00D9FF]/35'
+                  }`}
+                >
+                  {act.label}
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setRecentActions([])}
+              aria-label="Dismiss action summary"
+              className="text-[#94A3B8] hover:text-[#E6F1FF] shrink-0 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
