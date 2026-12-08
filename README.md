@@ -191,6 +191,7 @@ npm.cmd run build
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Full v1.0.0 system architecture
 - [docs/AGENT_PERMISSIONS.md](docs/AGENT_PERMISSIONS.md) — Least-privilege matrix for all 12 active agents
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Local Windows 11 & optional private deployment guide
+- [docs/MOBILE_AND_PAIRING.md](docs/MOBILE_AND_PAIRING.md) — NOVA Mobility PWA, short-lived QR/code pairing & sync guide
 - [SECURITY.md](SECURITY.md) — Security-by-design controls and credential rotation guide
 - [CHANGELOG.md](CHANGELOG.md) — Complete version history
 

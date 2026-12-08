@@ -74,6 +74,13 @@ export function AutomationsPage({
   const [approvalRequired, setApprovalRequired] = useState(false);
   const [quietStart, setQuietStart] = useState('22:00');
   const [quietEnd, setQuietEnd] = useState('07:00');
+  const [nlPrompt, setNlPrompt] = useState('');
+  const [nlNote, setNlNote] = useState<string | null>(null);
+  const [dryRunResult, setDryRunResult] = useState<{
+    workflow_name: string;
+    planned_steps: string[];
+    next_scheduled_run: string | null;
+  } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -147,6 +154,50 @@ export function AutomationsPage({
     }
   };
 
+  const handleNlTranslate = async () => {
+    if (!nlPrompt.trim()) return;
+    setError(null);
+    setNlNote(null);
+    try {
+      const prop = await novaApi.parseNaturalLanguageWorkflow(nlPrompt.trim(), timezone);
+      setName(prop.name);
+      setDescription(prop.description);
+      setTriggerType(prop.trigger_type);
+      setScheduleValue(prop.schedule_value);
+      setPromptTemplate(prop.prompt_template);
+      setApprovalRequired(prop.approval_required);
+      setQuietStart(prop.quiet_hours_start || '22:00');
+      setQuietEnd(prop.quiet_hours_end || '07:00');
+      setNlNote(prop.validation_note);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to parse automation description.');
+    }
+  };
+
+  const handleDryRun = async () => {
+    if (!name.trim() || !promptTemplate.trim()) return;
+    setError(null);
+    try {
+      const res = await novaApi.dryRunWorkflow({
+        name: name.trim(),
+        description: description.trim(),
+        trigger_type: triggerType,
+        schedule_value: scheduleValue.trim(),
+        prompt_template: promptTemplate.trim(),
+        assigned_agents: ['nova_auto', 'nova_personal'],
+        approved_tools: ['tasks_crud', 'briefing_builder'],
+        required_permissions: ['read_tasks'],
+        approval_required: approvalRequired,
+        quiet_hours_start: quietStart || null,
+        quiet_hours_end: quietEnd || null,
+        timezone,
+      });
+      setDryRunResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Dry-run preview failed.');
+    }
+  };
+
   const handleRunNow = async (wfId: string) => {
     setRunningId(wfId);
     setError(null);
@@ -166,13 +217,37 @@ export function AutomationsPage({
       <div>
         <h1 className="text-xl sm:text-2xl font-bold text-[#E6F1FF] flex items-center gap-2.5">
           <Workflow className="w-6 h-6 text-[#00D9FF]" />
-          NOVA Auto — Persistent Workflows &amp; Proactive Scheduler
+          NOVA Automation Studio — Persistent &amp; Natural-Language Workflows
         </h1>
         <p className="text-xs sm:text-sm text-[#94A3B8] mt-1">
-          Build persistent scheduled automations with duplicate-run guards, quiet-hours enforcement,
-          and mandatory Approval Centre gates for sensitive steps.
+          Describe automations in natural language, preview with Dry-Run mode, enforce quiet hours,
+          HMAC-verified webhooks, and mandatory Approval Centre gates.
         </p>
       </div>
+
+      {/* Natural-Language Automation Creator (Section 32) */}
+      <section className="nova-glass rounded-2xl p-4 space-y-2.5">
+        <div className="text-xs font-semibold uppercase tracking-wider text-[#67E8F9]">
+          Natural-Language Automation Creator
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={nlPrompt}
+            onChange={(e) => setNlPrompt(e.target.value)}
+            placeholder='e.g., "Every weekday at 8 AM, check my calendar, list important tasks and prepare a daily briefing"'
+            className="flex-1 rounded-xl bg-[#070B14] border border-slate-700 px-3.5 py-2 text-xs text-[#E6F1FF]"
+          />
+          <button
+            type="button"
+            onClick={() => void handleNlTranslate()}
+            className="px-4 py-2 rounded-xl bg-[#00D9FF]/15 hover:bg-[#00D9FF]/25 text-[#67E8F9] border border-[#00D9FF]/35 text-xs font-semibold cursor-pointer shrink-0"
+          >
+            Draft Workflow
+          </button>
+        </div>
+        {nlNote && <p className="text-[11px] text-[#86EFAC]">{nlNote}</p>}
+      </section>
 
       {emergencyStopped && (
         <div
@@ -310,12 +385,33 @@ export function AutomationsPage({
             />
             Require human approval in Approval Centre before executing
           </label>
-          <button
-            type="submit"
-            className="w-full py-2.5 rounded-xl bg-[#00D9FF] hover:bg-[#38BDF8] text-[#070B14] font-semibold text-xs cursor-pointer"
-          >
-            Save Persistent Workflow
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => void handleDryRun()}
+              className="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-[#E6F1FF] font-semibold text-xs cursor-pointer"
+            >
+              Dry-Run Preview
+            </button>
+            <button
+              type="submit"
+              className="py-2.5 rounded-xl bg-[#00D9FF] hover:bg-[#38BDF8] text-[#070B14] font-semibold text-xs cursor-pointer"
+            >
+              Save Workflow
+            </button>
+          </div>
+          {dryRunResult && (
+            <div className="rounded-xl bg-[#070B14]/85 border border-[#00D9FF]/35 p-3 space-y-1 text-[11px]">
+              <div className="font-semibold text-[#67E8F9]">
+                Dry-Run Plan ({dryRunResult.workflow_name}) — Zero external changes made
+              </div>
+              {dryRunResult.planned_steps.map((s) => (
+                <div key={s} className="text-[#94A3B8]">
+                  {s}
+                </div>
+              ))}
+            </div>
+          )}
         </form>
 
         {/* Active Workflows & Run History */}

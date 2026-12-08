@@ -15,7 +15,7 @@ from app.services.storage import utc_now_iso
 
 logger = logging.getLogger(__name__)
 
-RoutingMode = Literal["auto", "fast", "balanced", "advanced", "manual"]
+RoutingMode = Literal["auto", "fast", "balanced", "advanced", "local", "manual"]
 
 AIStatusCode = Literal[
     "unconfigured",

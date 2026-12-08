@@ -257,6 +257,22 @@ export function SettingsPage({
               <option value="casual">Casual</option>
             </select>
           </div>
+          <div>
+            <label htmlFor="pref-theme" className="block text-xs text-[#94A3B8] mb-1.5">
+              Interface Theme
+            </label>
+            <select
+              id="pref-theme"
+              value={draft.theme || 'dark'}
+              onChange={(e) =>
+                setDraft({ ...draft, theme: e.target.value as 'dark' | 'light' })
+              }
+              className="w-full rounded-xl bg-[#070B14] border border-slate-700 px-3.5 py-2 text-sm text-[#E6F1FF]"
+            >
+              <option value="dark">Futuristic Dark (Default)</option>
+              <option value="light">Light Theme (Optional)</option>
+            </select>
+          </div>
         </div>
       </section>
 
@@ -328,6 +344,7 @@ export function SettingsPage({
               <option value="fast">Fast (Lowest Latency Flash-Lite)</option>
               <option value="balanced">Balanced (Flash Daily Driver)</option>
               <option value="advanced">Advanced Reasoning</option>
+              <option value="local">Local Intelligence (Ollama)</option>
               <option value="manual">Manual (Selected Model Only)</option>
             </select>
           </div>

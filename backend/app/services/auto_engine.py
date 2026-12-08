@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import os
+import re
 import sqlite3
 import threading
 import uuid
@@ -17,7 +20,7 @@ from fastapi import HTTPException
 from app.agents.orchestrator import AgentOrchestrator
 from app.services.storage import DEFAULT_OWNER_ID, utc_now_iso
 
-VALID_TRIGGERS = {"manual", "interval", "daily_time", "event"}
+VALID_TRIGGERS = {"manual", "interval", "daily_time", "event", "webhook", "conditional"}
 VALID_RISK_TIERS = {"read_only", "low_impact", "sensitive"}
 
 WORKFLOW_TEMPLATES: tuple[dict[str, Any], ...] = (
@@ -229,6 +232,12 @@ class AutoApprovalEngine:
 
                 INSERT OR IGNORE INTO system_control (key, active, reason, triggered_by)
                 VALUES ('emergency_stop', 0, '', '');
+
+                CREATE TABLE IF NOT EXISTS webhook_nonces (
+                    nonce TEXT PRIMARY KEY,
+                    workflow_id TEXT NOT NULL,
+                    received_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -429,6 +438,133 @@ class AutoApprovalEngine:
                 (workflow_id, owner_id),
             )
             return cur.rowcount > 0
+
+    def cancel_workflow_runs(self, workflow_id: str, owner_id: str) -> int:
+        now = utc_now_iso()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE workflow_runs
+                SET status = 'cancelled', error_message = 'Cancelled by user', finished_at = ?
+                WHERE workflow_id = ? AND owner_id = ?
+                  AND status IN ('running', 'awaiting_approval');
+                """,
+                (now, workflow_id, owner_id),
+            )
+            self._active_workflow_ids.discard(workflow_id)
+            return cur.rowcount
+
+    def dry_run_workflow(
+        self,
+        *,
+        name: str,
+        trigger_type: str,
+        schedule_value: str,
+        prompt_template: str,
+        assigned_agents: list[str],
+        approved_tools: list[str],
+        approval_required: bool,
+        quiet_hours_start: str | None,
+        quiet_hours_end: str | None,
+        timezone: str,
+    ) -> dict[str, Any]:
+        """Preview planned workflow steps without modifying external state or queuing runs."""
+        in_quiet = is_in_quiet_hours(quiet_hours_start, quiet_hours_end, timezone)
+        quiet_state = "In quiet hours (would defer)" if in_quiet else "Clear to run"
+        stop_state = "BLOCKED (Emergency Stop active)" if self.is_emergency_stopped else "Permitted"
+        planned_steps = [
+            f"1. Trigger check: {trigger_type} ({schedule_value or 'on-demand'})",
+            f"2. Quiet-hours check ({timezone}): {quiet_state}",
+            f"3. Permission & Emergency Stop check: {stop_state}",
+            f"4. Agents selected: {', '.join(assigned_agents) or 'nova_auto'}",
+            f"5. Approved tools: {', '.join(approved_tools) or 'read-only analysis'}",
+            (
+                "6. Approval checkpoint: Would pause in Approval Centre for human sign-off"
+                if approval_required
+                else "6. Execution: Would execute read-only/low-impact steps and log audit trail"
+            ),
+        ]
+        return {
+            "dry_run": True,
+            "workflow_name": name,
+            "would_be_blocked_by_emergency_stop": self.is_emergency_stopped,
+            "currently_in_quiet_hours": in_quiet,
+            "next_scheduled_run": compute_next_run_iso(trigger_type, schedule_value),
+            "planned_steps": planned_steps,
+            "external_changes_made": False,
+        }
+
+    def verify_and_trigger_webhook(
+        self,
+        *,
+        workflow_id: str,
+        owner_id: str,
+        raw_body: bytes,
+        signature: str,
+        timestamp: str,
+        nonce: str,
+        secret: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate HMAC-SHA256 signature, timestamp freshness, and single-use nonce."""
+        self.assert_not_emergency_stopped()
+        resolved_secret = secret or os.environ.get("NOVA_WEBHOOK_SECRET", "nova-dev-webhook-secret")
+        try:
+            ts_int = int(timestamp)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "WEBHOOK_TIMESTAMP_INVALID",
+                    "message": "Invalid X-NOVA-Timestamp.",
+                },
+            ) from exc
+
+        now_ts = int(datetime.now(UTC).timestamp())
+        if abs(now_ts - ts_int) > 300:
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "code": "WEBHOOK_TIMESTAMP_EXPIRED",
+                    "message": "Webhook timestamp expired.",
+                },
+            )
+
+        signing_payload = f"{timestamp}.{nonce}.".encode() + raw_body
+        expected_sig = hmac.new(
+            resolved_secret.encode("utf-8"), signing_payload, hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(expected_sig, signature.strip().lower()):
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "code": "WEBHOOK_SIGNATURE_INVALID",
+                    "message": "Invalid HMAC-SHA256 webhook signature.",
+                },
+            )
+
+        with self._lock, self._connect() as conn:
+            seen = conn.execute(
+                "SELECT nonce FROM webhook_nonces WHERE nonce = ?;", (nonce,)
+            ).fetchone()
+            if seen:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "WEBHOOK_REPLAY_BLOCKED",
+                        "message": "Webhook replay detected: nonce was already processed.",
+                    },
+                )
+            conn.execute(
+                "INSERT INTO webhook_nonces (nonce, workflow_id, received_at) VALUES (?, ?, ?);",
+                (nonce, workflow_id, utc_now_iso()),
+            )
+
+        return self.execute_workflow(
+            workflow_id=workflow_id,
+            owner_id=owner_id,
+            trigger_source="webhook",
+            respect_quiet_hours=True,
+        )
 
     def list_workflow_runs(
         self, owner_id: str = DEFAULT_OWNER_ID, limit: int = 30
@@ -863,3 +999,80 @@ class AutoApprovalEngine:
             result["workflow_run"] = run
 
         return result
+
+
+def parse_natural_language_workflow(description: str, timezone: str = "UTC") -> dict[str, Any]:
+    """Translate a natural-language automation request into a validated workflow proposal."""
+    raw = description.strip()
+    low = raw.lower()
+    trigger_type = "manual"
+    schedule_value = ""
+
+    time_match = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", low)
+    if time_match:
+        hour = int(time_match.group(1))
+        minute = int(time_match.group(2) or "0")
+        mer = time_match.group(3)
+        if mer == "pm" and hour != 12:
+            hour += 12
+        elif mer == "am" and hour == 12:
+            hour = 0
+        trigger_type = "daily_time"
+        schedule_value = f"{hour:02d}:{minute:02d}"
+    elif "every" in low and "minute" in low:
+        num = re.search(r"every\s+(\d+)\s+minute", low)
+        trigger_type = "interval"
+        schedule_value = num.group(1) if num else "30"
+    elif "every" in low and "hour" in low:
+        trigger_type = "interval"
+        schedule_value = "60"
+    elif any(k in low for k in ("when ", "if cpu", "if battery", "overdue")):
+        trigger_type = "event"
+        schedule_value = "condition_event"
+
+    agents: list[str] = ["nova_auto"]
+    tools: list[str] = []
+    perms: list[str] = ["notify_user"]
+    if any(k in low for k in ("calendar", "meeting", "email", "gmail", "inbox")):
+        agents.append("nova_office")
+        tools.extend(["calendar_read", "gmail_read"])
+        perms.append("read_office")
+    if any(k in low for k in ("task", "briefing", "remind", "agenda", "morning", "evening")):
+        agents.append("nova_personal")
+        tools.extend(["tasks_crud", "briefing_builder"])
+        perms.append("read_tasks")
+    if any(k in low for k in ("security", "log", "iso", "soc", "audit")):
+        agents.append("nova_guard")
+        tools.append("log_parser")
+        perms.append("read_logs")
+    if any(k in low for k in ("study", "flashcard", "quiz", "certification")):
+        agents.append("nova_scholar")
+        tools.append("flashcard_store")
+    if any(k in low for k in ("cpu", "battery", "ram", "system")):
+        agents.append("nova_system")
+        tools.append("telemetry_read")
+
+    approval_required = any(
+        k in low for k in ("send email", "delete", "overwrite", "publish", "modify calendar")
+    )
+    title = raw[:64].rstrip(".") + ("..." if len(raw) > 64 else "")
+    return {
+        "name": title or "Custom NOVA Automation",
+        "description": f"Generated from natural language: {raw[:240]}",
+        "trigger_type": trigger_type,
+        "schedule_value": schedule_value,
+        "prompt_template": raw,
+        "assigned_agents": list(dict.fromkeys(agents)),
+        "approved_tools": list(dict.fromkeys(tools)) or ["briefing_builder"],
+        "required_permissions": list(dict.fromkeys(perms)),
+        "approval_required": approval_required,
+        "quiet_hours_start": "22:00",
+        "quiet_hours_end": "07:00",
+        "timezone": timezone,
+        "requires_confirmation": True,
+        "validation_note": (
+            "Sensitive external action detected — human Approval Centre gate enabled automatically."
+            if approval_required
+            else "Validated read-only/internal workflow proposal. Review and click Save to enable."
+        ),
+    }

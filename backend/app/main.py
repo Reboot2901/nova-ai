@@ -17,6 +17,7 @@ from app.agents.specialists import ScholarLifeStore
 from app.api.advanced_routes import router as advanced_router
 from app.api.agents_routes import router as agents_router
 from app.api.auto_routes import router as auto_router
+from app.api.mobility_routes import router as mobility_router
 from app.api.personal_office_routes import router as personal_office_router
 from app.api.routes import router as api_v1_router
 from app.api.system_routes import router as system_router
@@ -33,6 +34,7 @@ from app.services.auto_engine import AutoApprovalEngine
 from app.services.docs_rag import DocsRAGStore
 from app.services.gemini_service import GeminiService
 from app.services.memory_service import MemoryService
+from app.services.mobility_sync import MobilitySyncService
 from app.services.ollama_service import OllamaService
 from app.services.personal_store import PersonalOfficeStore
 from app.services.storage import NovaStorage
@@ -78,6 +80,7 @@ def create_app(
         orchestrator=resolved_orchestrator,
     )
     resolved_ollama = OllamaService(resolved_settings)
+    resolved_mobility = MobilitySyncService(resolved_settings.resolved_sqlite_path)
     resolved_providers = ProviderRegistry(
         gemini=resolved_gemini, ollama=resolved_ollama, settings=resolved_settings
     )
@@ -148,6 +151,7 @@ def create_app(
     app.state.orchestrator = resolved_orchestrator
     app.state.auto_engine = resolved_auto_engine
     app.state.ollama = resolved_ollama
+    app.state.mobility = resolved_mobility
     app.state.providers = resolved_providers
     app.state.started_at = time.monotonic()
 
@@ -217,6 +221,7 @@ def create_app(
     app.include_router(agents_router)
     app.include_router(auto_router)
     app.include_router(advanced_router)
+    app.include_router(mobility_router)
     return app
 
 

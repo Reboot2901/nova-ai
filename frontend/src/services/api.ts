@@ -637,6 +637,136 @@ export const novaApi = {
       };
       daily_activity: Array<{ date: string; events: number }>;
     }>('/api/v1/analytics/summary'),
+  // V2.0 — Automation Studio, Mobility, Pairing, Sync, Notifications & Voice Commands
+  dispatchVoiceCommand: (transcript: string) =>
+    requestJson<{
+      handled: boolean;
+      action: string;
+      navigate_to?: string;
+      spoken_reply: string | null;
+      data?: unknown;
+    }>('/api/v1/voice/command', { method: 'POST', body: JSON.stringify({ transcript }) }),
+  dryRunWorkflow: (payload: Record<string, unknown>) =>
+    requestJson<{
+      dry_run: boolean;
+      workflow_name: string;
+      would_be_blocked_by_emergency_stop: boolean;
+      currently_in_quiet_hours: boolean;
+      next_scheduled_run: string | null;
+      planned_steps: string[];
+      external_changes_made: boolean;
+    }>('/api/v1/workflows/test', { method: 'POST', body: JSON.stringify(payload) }),
+  parseNaturalLanguageWorkflow: (description: string, timezone: string) =>
+    requestJson<{
+      name: string;
+      description: string;
+      trigger_type: 'manual' | 'interval' | 'daily_time' | 'event';
+      schedule_value: string;
+      prompt_template: string;
+      assigned_agents: string[];
+      approved_tools: string[];
+      required_permissions: string[];
+      approval_required: boolean;
+      quiet_hours_start: string;
+      quiet_hours_end: string;
+      validation_note: string;
+    }>('/api/v1/workflows/from-nl', {
+      method: 'POST',
+      body: JSON.stringify({ description, timezone }),
+    }),
+  listDevices: () =>
+    requestJson<{
+      total: number;
+      active_count: number;
+      items: Array<{
+        id: string;
+        name: string;
+        device_type: string;
+        permissions: string[];
+        status: string;
+        last_active_at: string;
+        created_at: string;
+        revoked_at: string | null;
+      }>;
+    }>('/api/v1/devices'),
+  getDevicesStatus: () =>
+    requestJson<{
+      desktop_companion: { status: string; disconnected_by_user: boolean; note: string };
+      emergency_stop_active: boolean;
+      paired_devices_active: number;
+      paired_devices_total: number;
+    }>('/api/v1/devices/status'),
+  createDevicePairing: (payload: { device_name: string; device_type: string }) =>
+    requestJson<{
+      pairing_code: string;
+      device_name: string;
+      device_type: string;
+      permissions: string[];
+      expires_at: string;
+      single_use: boolean;
+      qr_payload: string;
+      security_note: string;
+    }>('/api/v1/devices/pair', { method: 'POST', body: JSON.stringify(payload) }),
+  verifyDevicePairing: (pairingCode: string) =>
+    requestJson<{ id: string; name: string; device_type: string }>('/api/v1/devices/verify', {
+      method: 'POST',
+      body: JSON.stringify({ pairing_code: pairingCode }),
+    }),
+  revokeDevice: (deviceId: string) =>
+    requestJson('/api/v1/devices/revoke', {
+      method: 'POST',
+      body: JSON.stringify({ device_id: deviceId }),
+    }),
+  getSyncStatus: () =>
+    requestJson<{
+      sync_ready: boolean;
+      active_devices: number;
+      synced_events_count: number;
+      last_synced_at: string | null;
+      conflict_count: number;
+      sensitive_replay_blocked: boolean;
+      note: string;
+    }>('/api/v1/sync/status'),
+  pushSyncEvents: (deviceId: string, events: Array<Record<string, unknown>>) =>
+    requestJson<{
+      synced_at: string;
+      applied: number;
+      duplicates_ignored: number;
+      conflicts: unknown[];
+      blocked_sensitive: unknown[];
+    }>('/api/v1/sync/push', {
+      method: 'POST',
+      body: JSON.stringify({ device_id: deviceId, events }),
+    }),
+  listNotifications: () =>
+    requestJson<{
+      total: number;
+      unread_count: number;
+      items: Array<{
+        id: string;
+        category: string;
+        priority: string;
+        title: string;
+        body: string;
+        privacy_safe_preview: string;
+        action_module: string;
+        is_read: boolean;
+        created_at: string;
+      }>;
+    }>('/api/v1/notifications'),
+  createNotification: (payload: {
+    category: string;
+    priority: string;
+    title: string;
+    body: string;
+    action_module: string;
+  }) => requestJson('/api/v1/notifications', { method: 'POST', body: JSON.stringify(payload) }),
+  markNotificationRead: (id: string) =>
+    requestJson(`/api/v1/notifications/${id}/read`, { method: 'POST' }),
+  deleteNotification: (id: string) =>
+    requestJson(`/api/v1/notifications/${id}`, { method: 'DELETE' }),
+  getSecurityEvents: () =>
+    requestJson<{ total: number; items: Array<Record<string, unknown>> }>('/api/v1/security/events'),
   deleteMessage: (conversationId: string, messageId: string) =>
     requestJson<{ deleted: boolean; conversation_id: string; message_id: string }>(
       `/api/v1/conversations/${conversationId}/messages/${messageId}`,

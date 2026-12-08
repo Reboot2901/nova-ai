@@ -151,6 +151,23 @@
   background: rgba(0, 217, 255, 0.45);
 }
 
+:root[data-theme='light'] {
+  --nova-bg-primary: #F1F5F9;
+  --nova-bg-secondary: #FFFFFF;
+  --nova-bg-card: #FFFFFF;
+  --nova-text-primary: #0F172A;
+  --nova-text-secondary: #475569;
+}
+
+:root[data-theme='light'] body {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
+:root[data-theme='light'] img,
+:root[data-theme='light'] video {
+  filter: invert(1) hue-rotate(180deg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

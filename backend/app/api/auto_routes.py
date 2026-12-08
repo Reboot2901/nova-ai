@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.security.auth import AuthenticatedUser, get_current_user
-from app.services.auto_engine import WORKFLOW_TEMPLATES, AutoApprovalEngine
+from app.services.auto_engine import (
+    WORKFLOW_TEMPLATES,
+    AutoApprovalEngine,
+    parse_natural_language_workflow,
+)
 from app.services.storage import NovaStorage
 
 router = APIRouter(prefix="/api/v1", tags=["NOVA Auto & Approvals (Phase 7)"])
@@ -25,7 +29,9 @@ def get_storage(request: Request) -> NovaStorage:
 class WorkflowCreatePayload(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     description: str = Field(default="", max_length=500)
-    trigger_type: Literal["manual", "interval", "daily_time", "event"] = "manual"
+    trigger_type: Literal[
+        "manual", "interval", "daily_time", "event", "webhook", "conditional"
+    ] = "manual"
     schedule_value: str = Field(default="", max_length=40)
     prompt_template: str = Field(min_length=3, max_length=2000)
     assigned_agents: list[str] = Field(default_factory=lambda: ["nova_auto"])
@@ -66,6 +72,11 @@ class ApprovalDecisionPayload(BaseModel):
 
 class EmergencyStopPayload(BaseModel):
     reason: str = Field(default="Manual operator emergency stop", max_length=300)
+
+
+class NaturalLanguageWorkflowPayload(BaseModel):
+    description: str = Field(min_length=5, max_length=1000)
+    timezone: str = Field(default="UTC", max_length=64)
 
 
 # --- Workflows ---
@@ -165,6 +176,91 @@ async def run_workflow_now(
         owner_id=user.uid,
     )
     return run
+
+
+@router.post("/workflows/test")
+async def dry_run_workflow(
+    payload: WorkflowCreatePayload,
+    engine: AutoApprovalEngine = Depends(get_auto_engine),
+    _user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """Dry-run mode previewing planned actions without executing external modifications."""
+    return engine.dry_run_workflow(
+        name=payload.name,
+        trigger_type=payload.trigger_type,
+        schedule_value=payload.schedule_value,
+        prompt_template=payload.prompt_template,
+        assigned_agents=payload.assigned_agents,
+        approved_tools=payload.approved_tools,
+        approval_required=payload.approval_required,
+        quiet_hours_start=payload.quiet_hours_start,
+        quiet_hours_end=payload.quiet_hours_end,
+        timezone=payload.timezone,
+    )
+
+
+@router.post("/workflows/from-nl")
+async def natural_language_workflow(
+    payload: NaturalLanguageWorkflowPayload,
+    _user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """Translate conversational automation description into a validated workflow proposal."""
+    return parse_natural_language_workflow(payload.description, timezone=payload.timezone)
+
+
+@router.post("/workflows/{workflow_id}/pause")
+async def pause_workflow(
+    workflow_id: str,
+    engine: AutoApprovalEngine = Depends(get_auto_engine),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    wf = engine.update_workflow_status(workflow_id, user.uid, "paused")
+    if not wf:
+        raise HTTPException(
+            status_code=404, detail={"code": "WORKFLOW_NOT_FOUND", "message": "Workflow not found."}
+        )
+    return wf
+
+
+@router.post("/workflows/{workflow_id}/cancel")
+async def cancel_workflow(
+    workflow_id: str,
+    engine: AutoApprovalEngine = Depends(get_auto_engine),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    cancelled = engine.cancel_workflow_runs(workflow_id, user.uid)
+    return {"cancelled_runs": cancelled, "workflow_id": workflow_id}
+
+
+@router.post("/workflows/{workflow_id}/webhook")
+async def trigger_workflow_webhook(
+    workflow_id: str,
+    request: Request,
+    x_nova_signature: str = Header(default=""),
+    x_nova_timestamp: str = Header(default=""),
+    x_nova_nonce: str = Header(default=""),
+    engine: AutoApprovalEngine = Depends(get_auto_engine),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    raw_body = await request.body()
+    return engine.verify_and_trigger_webhook(
+        workflow_id=workflow_id,
+        owner_id=user.uid,
+        raw_body=raw_body,
+        signature=x_nova_signature,
+        timestamp=x_nova_timestamp,
+        nonce=x_nova_nonce,
+    )
+
+
+@router.get("/workflow-runs")
+async def list_workflow_runs_v2(
+    limit: int = Query(default=30, ge=1, le=100),
+    engine: AutoApprovalEngine = Depends(get_auto_engine),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    items = engine.list_workflow_runs(owner_id=user.uid, limit=limit)
+    return {"total": len(items), "items": items}
 
 
 @router.get("/workflows/runs")

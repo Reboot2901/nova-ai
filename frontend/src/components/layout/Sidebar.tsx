@@ -22,7 +22,9 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  Smartphone,
   Sun,
+  Wifi,
   Workflow,
   X,
 } from 'lucide-react';
@@ -59,6 +61,8 @@ const ICONS: Record<NavModuleId, ComponentType<{ className?: string }>> = {
   'system-monitor': Cpu,
   lifestyle: HeartPulse,
   automations: Workflow,
+  'connected-devices': Wifi,
+  'mobile-access': Smartphone,
   memory: Brain,
   'approval-centre': ShieldCheck,
   analytics: BarChart3,
@@ -101,7 +105,7 @@ export function Sidebar({
                 <div className="text-sm font-bold tracking-wider text-[#E6F1FF] leading-tight">
                   NOVA <span className="text-[#00D9FF]">AI</span>
                 </div>
-                <div className="text-[10px] text-[#94A3B8] truncate">v1.0.0 · 12 Active Agents</div>
+                <div className="text-[10px] text-[#94A3B8] truncate">v2.0 · 12 Active Agents</div>
               </div>
             )}
           </button>

@@ -39,6 +39,7 @@ from app.models.schemas import (
     TranscribeResponse,
     UpdateConversationRequest,
     UserPreferences,
+    VoiceCommandRequest,
     VoiceConfigResponse,
 )
 from app.security.auth import AuthenticatedUser, AuthService, get_auth_service, get_current_user
@@ -51,6 +52,7 @@ from app.services.memory_service import (
     extract_remember_suggestion,
     validate_memory_safety,
 )
+from app.services.personal_store import parse_natural_task
 from app.services.storage import NovaStorage, utc_now_iso
 from app.services.voice_service import MAX_AUDIO_BYTES, VoiceService
 
@@ -311,6 +313,28 @@ async def system_readiness(
             phase=1,
         ),
         ReadinessCheck(
+            key="automation_engine",
+            label="Automation Engine (Phase 7)",
+            status=(
+                "error"
+                if (
+                    getattr(request.app.state, "auto_engine", None)
+                    and request.app.state.auto_engine.is_emergency_stopped
+                )
+                else "active"
+            ),
+            display_status=(
+                "Emergency Stopped"
+                if (
+                    getattr(request.app.state, "auto_engine", None)
+                    and request.app.state.auto_engine.is_emergency_stopped
+                )
+                else "Active"
+            ),
+            detail="Persistent SQLite workflow scheduler, quiet hours & Approval Centre active",
+            phase=7,
+        ),
+        ReadinessCheck(
             key="system_companion",
             label="System Companion (Phase 4)",
             status="connected" if companion_ok else "offline",
@@ -340,6 +364,14 @@ async def system_readiness(
                 "memory secret/poisoning guards & secret redaction enabled"
             ),
             phase=1,
+        ),
+        ReadinessCheck(
+            key="mobile_sync",
+            label="Mobile & Cross-Device Sync (V2.0)",
+            status="ready",
+            display_status="Available",
+            detail="Installable PWA, short-lived device pairing & owner-scoped state sync ready",
+            phase=8,
         ),
     ]
 
@@ -380,6 +412,15 @@ async def list_models(
     )
 
 
+@router.get("/providers")
+async def list_ai_providers(
+    providers: ProviderRegistry = Depends(get_providers),
+    _user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    items = await providers.list_providers()
+    return {"total": len(items), "items": items}
+
+
 @router.get("/ai/diagnostics")
 async def get_ai_diagnostics(
     storage: NovaStorage = Depends(get_storage),
@@ -403,10 +444,30 @@ async def get_ai_diagnostics(
         auto_fallback_enabled=prefs.ai_auto_fallback,
         fallback_models=prefs.ai_fallback_models,
     )
+    usage = diag.get("last_token_usage") or {}
+    in_tok = int(usage.get("prompt_tokens") or 0)
+    out_tok = int(usage.get("output_tokens") or 0)
+    diag["estimated_last_cost_usd"] = round(
+        (in_tok / 1_000_000) * 0.15 + (out_tok / 1_000_000) * 0.60, 6
+    )
     diag["discovery"] = gemini.router.discovery_metadata
     diag["providers"] = await providers.list_providers()
     diag["models"] = [m.to_dict() for m in catalog]
     return diag
+
+
+@router.post("/diagnostics/ai")
+async def run_ai_diagnostics_probe(
+    payload: AITestConnectionRequest | None = None,
+    storage: NovaStorage = Depends(get_storage),
+    gemini: GeminiService = Depends(get_gemini),
+    settings: Settings = Depends(get_app_settings),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """V2.0 Section 57 endpoint alias performing a real small AI connection test."""
+    return await test_ai_connection(
+        payload=payload, storage=storage, gemini=gemini, settings=settings, user=user
+    )
 
 
 @router.post("/ai/test-connection")
@@ -846,6 +907,126 @@ async def delete_message(
 
 
 # --- Voice Endpoints (Phase 2) ---
+
+
+@router.post("/voice/command")
+async def dispatch_voice_command(
+    payload: VoiceCommandRequest,
+    request: Request,
+    storage: NovaStorage = Depends(get_storage),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """Route structured NOVA voice commands safely or hand off to NOVA Core chat."""
+    raw = payload.transcript.strip()
+    low = raw.lower()
+    # Strip optional wake word prefix
+    for prefix in ("hey nova,", "hey nova", "nova,", "nova "):
+        if low.startswith(prefix):
+            low = low[len(prefix) :].strip()
+            break
+
+    auto_engine = getattr(request.app.state, "auto_engine", None)
+    personal = getattr(request.app.state, "personal", None)
+    companion = getattr(request.app.state, "companion", None)
+
+    if any(k in low for k in ("stop all workflows", "emergency stop", "halt all automations")):
+        if auto_engine:
+            state = auto_engine.trigger_emergency_stop(
+                actor=user.email or user.uid, reason="Voice command emergency stop"
+            )
+            storage.log_activity(
+                action="voice.emergency_stop",
+                detail="Emergency stop triggered via voice command",
+                status="error",
+                actor=user.email or user.uid,
+                owner_id=user.uid,
+            )
+            return {
+                "handled": True,
+                "action": "emergency_stop",
+                "spoken_reply": "Global Emergency Stop activated. All workflows are paused.",
+                "data": state,
+            }
+
+    if any(k in low for k in ("start my day", "my schedule", "morning briefing")):
+        if personal:
+            brief = personal.get_briefing(user.uid)
+            pending_count = brief["pending_tasks_count"]
+            rem_count = len(brief["upcoming_reminders"])
+            return {
+                "handled": True,
+                "action": "my_day_briefing",
+                "navigate_to": "my-day",
+                "spoken_reply": (
+                    f"Good day. You have {pending_count} pending tasks and "
+                    f"{rem_count} upcoming reminders in NOVA."
+                ),
+                "data": brief,
+            }
+
+    if low.startswith("remind me to ") and personal:
+        task_text = raw[raw.lower().find("remind me to ") + len("remind me to ") :].strip()
+        parsed = parse_natural_task(task_text)
+        created = personal.create_task(
+            owner_id=user.uid,
+            title=parsed.get("title", task_text),
+            priority=parsed.get("priority", "medium"),
+            category=parsed.get("category", "general"),
+            due_at=parsed.get("due_at"),
+            recurrence=parsed.get("recurrence", "none"),
+        )
+        return {
+            "handled": True,
+            "action": "task_created",
+            "navigate_to": "tasks-reminders",
+            "spoken_reply": f"Task added to NOVA: {created['title']}.",
+            "data": created,
+        }
+
+    if low.startswith("open ") and companion:
+        app_aliases = {
+            "vs code": "vscode",
+            "vscode": "vscode",
+            "calculator": "calculator",
+            "notepad": "notepad",
+            "file explorer": "explorer",
+            "settings": "settings",
+            "spotify": "spotify",
+            "browser": "browser",
+        }
+        target_name = low[5:].strip().rstrip(".")
+        app_id = app_aliases.get(target_name)
+        if app_id:
+            if auto_engine and auto_engine.is_emergency_stopped:
+                return {
+                    "handled": True,
+                    "action": "blocked_emergency_stop",
+                    "spoken_reply": "Cannot open applications while Emergency Stop is active.",
+                }
+            reachable = await companion.ping()
+            if not reachable:
+                return {
+                    "handled": True,
+                    "action": "companion_offline",
+                    "spoken_reply": (
+                        "Your Windows Desktop Companion is offline, so I cannot launch "
+                        f"{target_name} right now."
+                    ),
+                }
+            res = await companion.launch_app(app_id, dry_run=False)
+            return {
+                "handled": True,
+                "action": "app_launched",
+                "spoken_reply": f"Launching {res.get('label', target_name)} via Desktop Companion.",
+                "data": res,
+            }
+
+    return {
+        "handled": False,
+        "action": "delegate_to_chat",
+        "spoken_reply": None,
+        "transcript": raw,
+    }
 
 
 @router.get("/voice/config", response_model=VoiceConfigResponse)

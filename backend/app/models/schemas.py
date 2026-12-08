@@ -110,7 +110,7 @@ class UserPreferences(BaseModel):
     tone: Literal["formal", "balanced", "casual"] = "balanced"
     response_length: Literal["concise", "balanced", "detailed"] = "concise"
     preferred_model: str = Field(default="gemini-3.8-flash", min_length=1, max_length=80)
-    ai_routing_mode: Literal["auto", "fast", "balanced", "advanced", "manual"] = "auto"
+    ai_routing_mode: Literal["auto", "fast", "balanced", "advanced", "local", "manual"] = "auto"
     ai_auto_fallback: bool = True
     ai_fallback_models: list[str] = Field(
         default_factory=lambda: [
@@ -120,6 +120,8 @@ class UserPreferences(BaseModel):
             "gemini-3.1-flash-lite",
         ]
     )
+    theme: Literal["dark", "light"] = "dark"
+    proactive_level: Literal["minimal", "balanced", "proactive"] = "balanced"
     max_output_tokens: int = Field(default=2048, ge=256, le=16384)
     temperature: float = Field(default=0.7, ge=0.0, le=1.5)
     timezone: str = Field(default="UTC", min_length=1, max_length=64)
@@ -331,6 +333,10 @@ class ChatResponse(BaseModel):
 class AITestConnectionRequest(BaseModel):
     model: str | None = Field(default=None, max_length=80)
     allow_fallback: bool = False
+
+
+class VoiceCommandRequest(BaseModel):
+    transcript: str = Field(min_length=1, max_length=1000)
 
 
 class ActivityLogItem(BaseModel):

@@ -4,10 +4,15 @@ export type NovaCoreState =
   | 'thinking'
   | 'speaking'
   | 'executing'
+  | 'retrying'
+  | 'fallback_active'
   | 'awaiting_approval'
+  | 'synchronising'
+  | 'connected_remotely'
   | 'success'
   | 'offline'
-  | 'error';
+  | 'error'
+  | 'emergency_stopped';
 
 export type ReadinessState =
   | 'online'
@@ -31,7 +36,7 @@ export type ReadinessState =
   | 'provider_unavailable'
   | 'backend_offline';
 
-export type RoutingMode = 'auto' | 'fast' | 'balanced' | 'advanced' | 'manual';
+export type RoutingMode = 'auto' | 'fast' | 'balanced' | 'advanced' | 'local' | 'manual';
 
 export type NavModuleId =
   | 'command-centre'
@@ -50,6 +55,8 @@ export type NavModuleId =
   | 'system-monitor'
   | 'lifestyle'
   | 'automations'
+  | 'connected-devices'
+  | 'mobile-access'
   | 'memory'
   | 'approval-centre'
   | 'analytics'
@@ -205,6 +212,8 @@ export interface UserPreferences {
   ai_routing_mode: RoutingMode;
   ai_auto_fallback: boolean;
   ai_fallback_models: string[];
+  theme?: 'dark' | 'light';
+  proactive_level?: 'minimal' | 'balanced' | 'proactive';
   max_output_tokens: number;
   temperature: number;
   timezone: string;

@@ -2,6 +2,14 @@
 
 All notable changes to **NOVA AI** are documented in this file.
 
+## [2.0.0] — 2026-12-08
+
+### Added — NOVA AI V2.0 Complete Autonomous Personal Intelligence System
+- **13-State NOVA Core & Optional Light Theme**: Expanded `NovaCore` with `retrying`, `fallback_active`, `synchronising`, `connected_remotely`, and `emergency_stopped` states; added Dark/Light theme switcher and `Local Intelligence (Ollama)` routing mode in Settings.
+- **Voice Command Dispatcher & V2.0 Core Endpoints**: Added `POST /api/v1/voice/command`, `GET /api/v1/providers`, `POST /api/v1/diagnostics/ai`, and `GET /api/v1/security/events`.
+- **NOVA Automation Studio**: Added Natural-Language Automation Creator (`POST /api/v1/workflows/from-nl`), zero-side-effect Dry-Run Preview (`POST /api/v1/workflows/test`), Pause/Cancel endpoints (`POST /api/v1/workflows/{id}/pause`, `/cancel`, `GET /api/v1/workflow-runs`), and HMAC-SHA256 + timestamp + single-use nonce replay-protected Webhooks (`POST /api/v1/workflows/{id}/webhook`).
+- **NOVA Mobility, Device Pairing & Cross-Device Sync**: Added `MobilitySyncService` & `mobility_routes.py` (`GET/POST /api/v1/devices/*`, `GET/POST /api/v1/sync/*`, `GET/POST/DELETE /api/v1/notifications/*`) with short-lived single-use pairing codes (zero permanent credentials in QR), instant device revocation (`403 DEVICE_REVOKED`), conflict-aware idempotent sync that blocks sensitive offline replay, lock-screen privacy-safe notifications, **Connected Devices** & **Mobile Access** pages, mobile-friendly 7-tab bottom navigation bar, `scripts/start-nova.ps1`, and `docs/MOBILE_AND_PAIRING.md`.
+
 ## [1.0.1] — 2026-12-07
 
 ### Added & Fixed — AI Reliability & Intelligence Upgrade

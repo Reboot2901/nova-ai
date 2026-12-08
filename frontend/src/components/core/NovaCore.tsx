@@ -63,6 +63,22 @@ const STATE_PALETTE: Record<
     ringDuration: 4,
     pulseScale: 1.07,
   },
+  retrying: {
+    primary: '#F59E0B',
+    secondary: '#FDE68A',
+    glow: 'rgba(245, 158, 11, 0.52)',
+    badge: 'Retrying',
+    ringDuration: 4.5,
+    pulseScale: 1.08,
+  },
+  fallback_active: {
+    primary: '#F59E0B',
+    secondary: '#38BDF8',
+    glow: 'rgba(245, 158, 11, 0.42)',
+    badge: 'Fallback Active',
+    ringDuration: 12,
+    pulseScale: 1.05,
+  },
   awaiting_approval: {
     primary: '#F59E0B',
     secondary: '#FBBF24',
@@ -70,6 +86,22 @@ const STATE_PALETTE: Record<
     badge: 'Awaiting Approval',
     ringDuration: 14,
     pulseScale: 1.06,
+  },
+  synchronising: {
+    primary: '#38BDF8',
+    secondary: '#00D9FF',
+    glow: 'rgba(56, 189, 248, 0.48)',
+    badge: 'Synchronising',
+    ringDuration: 6,
+    pulseScale: 1.06,
+  },
+  connected_remotely: {
+    primary: '#22C55E',
+    secondary: '#00D9FF',
+    glow: 'rgba(34, 197, 94, 0.42)',
+    badge: 'Connected Remotely',
+    ringDuration: 18,
+    pulseScale: 1.04,
   },
   success: {
     primary: '#22C55E',
@@ -94,6 +126,14 @@ const STATE_PALETTE: Record<
     badge: 'Error',
     ringDuration: 18,
     pulseScale: 1.04,
+  },
+  emergency_stopped: {
+    primary: '#EF4444',
+    secondary: '#DC2626',
+    glow: 'rgba(239, 68, 68, 0.65)',
+    badge: 'Emergency Stopped',
+    ringDuration: 0,
+    pulseScale: 1.02,
   },
 };
 

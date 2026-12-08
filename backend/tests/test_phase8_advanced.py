@@ -18,7 +18,7 @@ TINY_PNG = (
 def test_all_twelve_agents_active_and_version_is_v1(tmp_path: Path) -> None:
     with make_phase3_client(tmp_path) as client:
         health = client.get("/api/v1/health").json()
-        assert health["version"] == "1.0.0"
+        assert health["version"] == "2.0.0"
 
         agents = client.get("/api/v1/agents").json()
         assert agents["total_count"] == 12

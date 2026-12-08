@@ -1,5 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, LogOut, Menu, MessageSquare, MicOff, OctagonAlert, RefreshCw, Square, X } from 'lucide-react';
+import {
+  Bell,
+  CheckSquare,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Mic,
+  MicOff,
+  OctagonAlert,
+  RefreshCw,
+  Settings,
+  Smartphone,
+  Square,
+  Workflow,
+  X,
+} from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type {
   ActivityLogItem,
@@ -41,6 +57,8 @@ import { VisionPage } from './pages/VisionPage';
 import { CybersecurityPage } from './pages/CybersecurityPage';
 import { LearningPage, LifestylePage, ResearchPage } from './pages/IntelligenceModulesPage';
 import { AutomationsPage } from './pages/AutomationsPage';
+import { ConnectedDevicesPage } from './pages/ConnectedDevicesPage';
+import { MobileAccessPage } from './pages/MobileAccessPage';
 import { ApprovalCentrePage } from './pages/ApprovalCentrePage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AgentsPage } from './pages/AgentsPage';
@@ -326,18 +344,26 @@ function NovaAppContent() {
   const effectiveCoreState: NovaCoreState = !backendOnline
     ? 'offline'
     : emergencyStop?.active
-      ? 'error'
-      : voice.stage === 'listening'
-        ? 'listening'
-        : voice.stage === 'transcribing'
-          ? 'thinking'
-          : voice.stage === 'speaking'
-            ? 'speaking'
-            : chatCoreState !== 'standby'
-              ? chatCoreState
-              : pendingApprovalsCount > 0 || !aiConfigured
-                ? 'awaiting_approval'
-                : 'standby';
+      ? 'emergency_stopped'
+      : liveAiOverride?.status === 'retrying'
+        ? 'retrying'
+        : liveAiOverride?.status === 'fallback_active'
+          ? 'fallback_active'
+          : voice.stage === 'listening'
+            ? 'listening'
+            : voice.stage === 'transcribing'
+              ? 'thinking'
+              : voice.stage === 'speaking'
+                ? 'speaking'
+                : chatCoreState !== 'standby'
+                  ? chatCoreState
+                  : pendingApprovalsCount > 0 || !aiConfigured
+                    ? 'awaiting_approval'
+                    : 'standby';
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = preferences.theme || 'dark';
+  }, [preferences.theme]);
 
   const currentNav = getNavItem(activeModule);
   const notificationItems = [
@@ -582,8 +608,8 @@ function NovaAppContent() {
           </div>
         </header>
 
-        {/* Main View */}
-        <main className="flex-1 p-3.5 sm:p-6 min-w-0">
+        {/* Main View (extra bottom padding on mobile for touch bottom nav) */}
+        <main className="flex-1 p-3.5 sm:p-6 pb-20 md:pb-6 min-w-0">
           {activeModule === 'command-centre' && (
             <CommandCentrePage
               readiness={readiness}
@@ -694,6 +720,12 @@ function NovaAppContent() {
             />
           )}
 
+          {activeModule === 'connected-devices' && (
+            <ConnectedDevicesPage onActivityChanged={refreshActivity} />
+          )}
+
+          {activeModule === 'mobile-access' && <MobileAccessPage onNavigate={setActiveModule} />}
+
           {activeModule === 'approval-centre' && (
             <ApprovalCentrePage
               emergencyStop={emergencyStop}
@@ -734,6 +766,39 @@ function NovaAppContent() {
             />
           )}
         </main>
+
+        {/* Mobile-Friendly Bottom Navigation (Section 39: Home, Chat, Voice, Auto, Devices, Tasks, Settings) */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0D1525]/95 backdrop-blur-md border-t border-[#00D9FF]/20 px-1 py-1.5 grid grid-cols-7 gap-0.5"
+        >
+          {(
+            [
+              ['command-centre', 'Home', LayoutDashboard],
+              ['ai-chat', 'Chat', MessageSquare],
+              ['voice-assistant', 'Voice', Mic],
+              ['automations', 'Auto', Workflow],
+              ['connected-devices', 'Devices', Smartphone],
+              ['tasks-reminders', 'Tasks', CheckSquare],
+              ['settings', 'Settings', Settings],
+            ] as const
+          ).map(([id, label, Icon]) => {
+            const isActive = activeModule === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveModule(id)}
+                className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] cursor-pointer ${
+                  isActive ? 'text-[#00D9FF] bg-[#00D9FF]/12 font-semibold' : 'text-[#94A3B8]'
+                }`}
+              >
+                <Icon className="w-4 h-4 mb-0.5" />
+                <span className="truncate">{label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </div>
   );

@@ -129,7 +129,7 @@ class Settings(BaseSettings):
         default="development", alias="NOVA_ENV"
     )
     nova_app_name: str = Field(default="NOVA AI", alias="NOVA_APP_NAME")
-    nova_version: str = Field(default="1.0.0", alias="NOVA_VERSION")
+    nova_version: str = Field(default="2.0.0", alias="NOVA_VERSION")
     nova_host: str = Field(default="127.0.0.1", alias="NOVA_HOST")
     nova_port: int = Field(default=8000, alias="NOVA_PORT")
     nova_log_level: str = Field(default="INFO", alias="NOVA_LOG_LEVEL")

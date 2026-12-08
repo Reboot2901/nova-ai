@@ -345,3 +345,23 @@ Implement server-side Firebase Authentication with authorised allowlist enforcem
 | Backend + Companion Ruff Lint | **Passed** | `0` errors |
 | Frontend Vitest + ESLint + `tsc -b && vite build` | **Passed** | `5/5` tests, `0` lint warnings/errors, clean production build |
 | Live Gemini API Verification (`127.0.0.1:8000`) | **Passed** | Discovered 19 chat models via live API; strict `gemini-3.8-flash` accurately reported `Service Degraded` (`AI_PROVIDER_OVERLOADED`), fallback routed to `gemini-3.5-flash-lite` in 877ms (`Fallback Active`), live SSE stream succeeded cleanly |
+
+---
+
+## NOVA AI V2.0 — Complete Autonomous Personal Intelligence System (`v2.0.0`)
+
+### Implemented V2.0 Upgrades Across Phases 1–8
+- [x] **Git Checkpoint**: Tagged clean baseline at `v1.0.1-pre-v2-checkpoint` (`0460cd2`)
+- [x] **Phases 1–2 V2.0**: Expanded `NovaCore` to all 13+ V2.0 states (`retrying`, `fallback_active`, `synchronising`, `connected_remotely`, `emergency_stopped`), added optional Light Theme toggle, `Local Intelligence` routing mode, `GET /api/v1/providers`, `POST /api/v1/diagnostics/ai`, `POST /api/v1/voice/command`, and V2.0 startup readiness checks (`Automation Engine`, `Mobile Sync`)
+- [x] **Phase 3 V2.0**: Owner-scoped cross-device sync (`GET /api/v1/sync/status`, `POST /api/v1/sync/push`) with idempotency duplicate prevention, timestamp conflict detection, and strict blocking of queued sensitive external actions (`skipped_sensitive_requires_revalidation`)
+- [x] **Phase 7 V2.0 (NOVA Automation Studio)**: Natural-Language Automation Creator (`POST /api/v1/workflows/from-nl`), Dry-Run Preview (`POST /api/v1/workflows/test`), Pause/Cancel & `/api/v1/workflow-runs`, and HMAC-SHA256 + timestamp + single-use nonce replay-protected webhooks (`POST /api/v1/workflows/{id}/webhook`)
+- [x] **Phase 8 V2.0 (NOVA Mobility)**: Connected Devices (`ConnectedDevicesPage.tsx`), short-lived single-use device pairing & instant revocation (`403 DEVICE_REVOKED`), Mobile Access & privacy-safe Notification Centre (`MobileAccessPage.tsx`), 7-tab mobile bottom navigation bar, `GET /api/v1/security/events`, unified `scripts/start-nova.ps1`, and `docs/MOBILE_AND_PAIRING.md`
+
+### V2.0 Verification Matrix (`v2.0.0`)
+| Suite | Status | Notes |
+| --- | --- | --- |
+| Backend Pytest (Phases 1–8 + Reliability + V2.0 Mobility/Automation) | **Passed** | `36/36` passed |
+| Desktop Companion Pytest | **Passed** | `4/4` passed |
+| Ruff Lint (`app tests ../desktop-companion`) | **Passed** | `0` errors |
+| Frontend Vitest + ESLint + `tsc -b && vite build` | **Passed** | `5/5` tests, `0` lint warnings/errors, clean production build |
+| Physical Android/iOS Device & Cloud Push (FCM/APNs) | **Not Tested** | Requires physical smartphone over HTTPS & Firebase Cloud Messaging credentials; PWA manifest, service worker, mobile bottom nav & lock-screen safe notification API verified locally |
