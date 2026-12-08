@@ -216,7 +216,19 @@ function NovaAppContent() {
         novaApi.listApprovals().catch(() => null),
       ]);
       setReadiness(readinessRes);
-      setPreferences({ ...DEFAULT_PREFERENCES, ...prefsRes });
+      const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const mergedPrefs: UserPreferences = {
+        ...DEFAULT_PREFERENCES,
+        ...prefsRes,
+        timezone:
+          prefsRes.timezone && prefsRes.timezone !== 'UTC'
+            ? prefsRes.timezone
+            : browserTz || prefsRes.timezone || 'UTC',
+      };
+      setPreferences(mergedPrefs);
+      if (browserTz && browserTz !== 'UTC' && prefsRes.timezone === 'UTC') {
+        void novaApi.savePreferences(mergedPrefs).catch(() => {});
+      }
       if (prefsRes.skip_startup_animation) {
         setShowStartup(false);
       }

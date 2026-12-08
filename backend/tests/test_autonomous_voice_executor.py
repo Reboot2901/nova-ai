@@ -225,3 +225,46 @@ def test_activate_safe_autonomous_routines_skips_sensitive_templates(tmp_path: P
         body = res.json()
         assert len(body["activated"]) == 2
         assert all(not w["approval_required"] for w in body["activated"])
+
+
+def test_present_clock_present_data_endpoint_and_system_prompt_clock(tmp_path: Path) -> None:
+    from app.models.schemas import UserPreferences
+    from app.services.gemini_service import build_system_instruction
+    from app.services.live_context import extract_weather_city, get_present_clock
+
+    clock = get_present_clock("Asia/Kolkata")
+    assert clock["date_short"]
+    assert clock["time_24h"]
+    assert extract_weather_city("What is the weather in Bengaluru today?") == "Bengaluru"
+
+    sys_prompt = build_system_instruction(UserPreferences(timezone="Asia/Kolkata"))
+    assert "<nova_present_context>" in sys_prompt
+    assert clock["date_long"] in sys_prompt
+
+    client, _ = _make_client(tmp_path, online_companion=True)
+    with client:
+        # Ask current time via autonomous executor
+        t_res = client.post("/api/v1/autonomous/execute", json={"command": "What time is it?"})
+        assert t_res.status_code == 200
+        t_body = t_res.json()
+        assert t_body["handled"] is True
+        assert t_body["intent"] == "present_clock"
+        assert clock["weekday"] in (t_body["spoken_reply"] or "")
+
+        # Ask full present data snapshot
+        p_res = client.post(
+            "/api/v1/autonomous/execute",
+            json={"command": "Give me the present data"},
+        )
+        assert p_res.status_code == 200
+        p_body = p_res.json()
+        assert p_body["handled"] is True
+        assert p_body["intent"] == "present_data_snapshot"
+        assert "pending tasks" in (p_body["spoken_reply"] or "")
+
+        # Verify GET /api/v1/system/present-data
+        api_res = client.get("/api/v1/system/present-data")
+        assert api_res.status_code == 200
+        snap = api_res.json()["snapshot"]
+        assert snap["clock"]["date_short"] == clock["date_short"]
+        assert snap["pending_tasks_count"] == 0

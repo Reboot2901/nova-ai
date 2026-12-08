@@ -34,6 +34,7 @@ from app.services.auto_engine import AutoApprovalEngine
 from app.services.autonomous_executor import AutonomousActionExecutor
 from app.services.docs_rag import DocsRAGStore
 from app.services.gemini_service import GeminiService
+from app.services.live_context import LiveContextService
 from app.services.memory_service import MemoryService
 from app.services.mobility_sync import MobilitySyncService
 from app.services.ollama_service import OllamaService
@@ -85,6 +86,12 @@ def create_app(
     resolved_providers = ProviderRegistry(
         gemini=resolved_gemini, ollama=resolved_ollama, settings=resolved_settings
     )
+    resolved_live_context = LiveContextService(
+        settings=resolved_settings,
+        personal=resolved_personal,
+        auto_engine=resolved_auto_engine,
+        companion=resolved_companion,
+    )
     resolved_autonomous = AutonomousActionExecutor(
         storage=resolved_storage,
         auto_engine=resolved_auto_engine,
@@ -93,6 +100,7 @@ def create_app(
         docs=resolved_docs,
         orchestrator=resolved_orchestrator,
         mobility=resolved_mobility,
+        live_context=resolved_live_context,
     )
 
     @asynccontextmanager
@@ -163,6 +171,7 @@ def create_app(
     app.state.ollama = resolved_ollama
     app.state.mobility = resolved_mobility
     app.state.providers = resolved_providers
+    app.state.live_context = resolved_live_context
     app.state.autonomous_executor = resolved_autonomous
     app.state.started_at = time.monotonic()
 

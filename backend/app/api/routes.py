@@ -48,6 +48,7 @@ from app.services.ai_providers import ProviderRegistry
 from app.services.attachments import process_attachment
 from app.services.autonomous_executor import AutonomousActionExecutor
 from app.services.gemini_service import GeminiService, NovaAIError, StreamEvent
+from app.services.live_context import LiveContextService
 from app.services.memory_service import (
     MemoryService,
     compute_expiry_iso,
@@ -86,6 +87,10 @@ def get_providers(request: Request) -> ProviderRegistry:
 
 def get_autonomous(request: Request) -> AutonomousActionExecutor:
     return request.app.state.autonomous_executor
+
+
+def get_live_context(request: Request) -> LiveContextService:
+    return request.app.state.live_context
 
 
 def _derive_conversation_title(message: str) -> str:
@@ -964,6 +969,28 @@ async def activate_autonomous_routines(
     )
 
 
+@router.get("/system/present-data")
+async def get_present_data(
+    include_news: bool = Query(default=False),
+    city: str | None = Query(default=None, max_length=60),
+    storage: NovaStorage = Depends(get_storage),
+    live_ctx: LiveContextService = Depends(get_live_context),
+    settings: Settings = Depends(get_app_settings),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """Return real-time local date/time, workspace state, PC telemetry, and optional live web."""
+    prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
+    snapshot = await live_ctx.build_workspace_snapshot(
+        owner_id=user.uid, timezone_name=prefs.timezone
+    )
+    out: dict = {"snapshot": snapshot}
+    if include_news and settings.nova_env != "test":
+        out["headlines"] = await live_ctx.fetch_live_news(None, limit=5)
+    if city and settings.nova_env != "test":
+        out["weather"] = await live_ctx.fetch_weather(city)
+    return out
+
+
 @router.get("/voice/config", response_model=VoiceConfigResponse)
 async def voice_config(
     storage: NovaStorage = Depends(get_storage),
@@ -1158,6 +1185,7 @@ async def _iter_stream_events(
     recalled_memories: list[MemoryRecord],
     routing_mode: str | None = None,
     cancel_event: asyncio.Event | None = None,
+    live_context: str | None = None,
 ) -> AsyncIterator[StreamEvent]:
     """Iterate rich StreamEvents while remaining compatible with legacy stream_chat stubs."""
     if type(gemini).stream_chat is not GeminiService.stream_chat:
@@ -1192,6 +1220,7 @@ async def _iter_stream_events(
         recalled_memories=recalled_memories,
         routing_mode=routing_mode,  # type: ignore[arg-type]
         cancel_event=cancel_event,
+        live_context=live_context,
     ):
         yield ev
 
@@ -1202,11 +1231,18 @@ async def chat_completion(
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
     memory_svc: MemoryService = Depends(get_memory),
+    live_ctx: LiveContextService = Depends(get_live_context),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> ChatResponse:
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
     model = gemini.resolve_model(payload.model, prefs)
+    live_ctx_block, _ = await live_ctx.build_prompt_context(
+        prompt=payload.message,
+        owner_id=user.uid,
+        timezone_name=prefs.timezone,
+        enable_live_web=True,
+    )
     recalled = await _retrieve_relevant_memories(
         prompt=payload.message,
         prefs=prefs,
@@ -1310,6 +1346,7 @@ async def chat_completion(
         }
         if type(gemini).generate_chat is GeminiService.generate_chat:
             gen_kwargs["routing_mode"] = payload.routing_mode
+            gen_kwargs["live_context"] = live_ctx_block
         result = await gemini.generate_chat(**gen_kwargs)
     except NovaAIError as err:
         storage.log_activity(
@@ -1383,6 +1420,7 @@ async def chat_stream(
     gemini: GeminiService = Depends(get_gemini),
     memory_svc: MemoryService = Depends(get_memory),
     autonomous: AutonomousActionExecutor = Depends(get_autonomous),
+    live_ctx: LiveContextService = Depends(get_live_context),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> StreamingResponse:
@@ -1546,6 +1584,24 @@ async def chat_stream(
                     )
                     return
 
+        live_ctx_block, live_badges = await live_ctx.build_prompt_context(
+            prompt=payload.message,
+            owner_id=user.uid,
+            timezone_name=prefs.timezone,
+            enable_live_web=True,
+        )
+        if live_badges:
+            yield _sse_event(
+                "action",
+                {
+                    "intent": "live_web_grounded",
+                    "actions": live_badges,
+                    "navigate_to": None,
+                    "client_command": None,
+                    "spoken_reply": None,
+                },
+            )
+
         try:
             async for ev in _iter_stream_events(
                 gemini=gemini,
@@ -1555,6 +1611,7 @@ async def chat_stream(
                 recalled_memories=recalled,
                 routing_mode=effective_mode,
                 cancel_event=cancel_ev,
+                live_context=live_ctx_block,
             ):
                 if await request.is_disconnected():
                     cancel_ev.set()

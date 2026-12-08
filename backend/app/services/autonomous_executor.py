@@ -27,6 +27,7 @@ from app.services.auto_engine import (
     parse_natural_language_workflow,
 )
 from app.services.docs_rag import DocsRAGStore
+from app.services.live_context import LiveContextService, extract_weather_city, get_present_clock
 from app.services.mobility_sync import MobilitySyncService
 from app.services.personal_store import PersonalOfficeStore, parse_natural_task
 from app.services.storage import NovaStorage
@@ -183,6 +184,7 @@ class AutonomousActionExecutor:
         docs: DocsRAGStore | None = None,
         orchestrator: AgentOrchestrator | None = None,
         mobility: MobilitySyncService | None = None,
+        live_context: LiveContextService | None = None,
     ) -> None:
         self.storage = storage
         self.auto_engine = auto_engine
@@ -191,6 +193,7 @@ class AutonomousActionExecutor:
         self.docs = docs
         self.orchestrator = orchestrator
         self.mobility = mobility
+        self.live_context = live_context
 
     def _notify(self, owner_id: str, title: str, message: str, category: str = "system") -> None:
         if self.mobility:
@@ -438,6 +441,219 @@ class AutonomousActionExecutor:
                             status="blocked",
                             detail="All scheduled workflows and autonomous tool executions halted.",
                             data=state,
+                        )
+                    ],
+                )
+
+        # 2b. Present Clock (Current Time & Today's Date)
+        if any(
+            k in low
+            for k in (
+                "what time is it",
+                "current time",
+                "tell me the time",
+                "what is today's date",
+                "what is the date",
+                "today's date",
+                "todays date",
+                "what day is it",
+                "what day is today",
+            )
+        ):
+            clock = get_present_clock(timezone)
+            spoken = f"It is currently {clock['human_summary']}."
+            return AutonomousExecutionResult(
+                handled=True,
+                intent="present_clock",
+                spoken_reply=spoken,
+                full_reply=(
+                    f"**Current Local Date & Time**\n\n"
+                    f"- **Date:** {clock['date_long']}\n"
+                    f"- **Time:** `{clock['time_12h']}` (`{clock['time_24h']}`)\n"
+                    f"- **Timezone:** `{clock['timezone']}` (`{clock['utc_offset']}`)"
+                ),
+                data=clock,
+                actions=[
+                    ExecutedAction(
+                        tool="live_clock",
+                        label=f"{clock['date_short']} · {clock['time_12h']}",
+                        status="success",
+                        detail=clock["human_summary"],
+                    )
+                ],
+            )
+
+        # 2c. Full Live Present-Data Snapshot ("present data", "live status", "live briefing")
+        if (
+            any(
+                k in low
+                for k in (
+                    "present data",
+                    "current live status",
+                    "live briefing",
+                    "everything right now",
+                    "live report",
+                )
+            )
+            and self.live_context
+        ):
+            snap = await self.live_context.build_workspace_snapshot(
+                owner_id=owner_id, timezone_name=timezone
+            )
+            clock = snap["clock"]
+            tel = snap["telemetry"]
+            headlines = (
+                await self.live_context.fetch_live_news(None, limit=3)
+                if self.live_context.settings.nova_env != "test"
+                else []
+            )
+            spoken_bits = [
+                f"Here is your live present data for {clock['human_summary']}.",
+                f"You have {snap['pending_tasks_count']} pending tasks, "
+                f"{snap['upcoming_reminders_count']} reminders, "
+                f"{snap['active_workflows_count']} active workflows, and "
+                f"{snap['pending_approvals_count']} pending approvals.",
+            ]
+            if tel:
+                bat_note = (
+                    f", battery {tel['battery_percent']} percent"
+                    if tel.get("battery_percent") is not None
+                    else ""
+                )
+                spoken_bits.append(
+                    f"Your computer is at {tel['cpu_percent']} percent CPU, "
+                    f"{tel['memory_percent']} percent RAM, and "
+                    f"{tel['disk_percent']} percent disk{bat_note}."
+                )
+            if headlines:
+                spoken_bits.append("Top live headline: " + headlines[0]["title"] + ".")
+
+            lines = [
+                f"### NOVA Live Present Data ({clock['date_short']} · {clock['time_12h']})",
+                f"- **Clock:** {clock['human_summary']}",
+                f"- **Workspace:** `{snap['pending_tasks_count']}` pending tasks "
+                f"(`{snap['overdue_tasks_count']}` overdue), "
+                f"`{snap['upcoming_reminders_count']}` reminders, "
+                f"`{snap['active_workflows_count']}` active workflows, "
+                f"`{snap['pending_approvals_count']}` pending approvals",
+            ]
+            if tel:
+                lines.append(
+                    f"- **Live PC Telemetry:** CPU `{tel['cpu_percent']}%` · "
+                    f"RAM `{tel['memory_percent']}%` · Disk `{tel['disk_percent']}%`"
+                    + (
+                        f" · Battery `{tel['battery_percent']}%`"
+                        if tel.get("battery_percent") is not None
+                        else ""
+                    )
+                )
+            if headlines:
+                lines.append("\n**Top Live Headlines Today:**")
+                for h in headlines:
+                    lines.append(f"- {h['title']}")
+
+            actions = [
+                ExecutedAction(
+                    tool="live_present_data",
+                    label=f"Live Present Data ({clock['date_short']})",
+                    status="success",
+                    detail="Combined live local clock, workspace state, PC telemetry, and news.",
+                )
+            ]
+            return AutonomousExecutionResult(
+                handled=True,
+                intent="present_data_snapshot",
+                spoken_reply=" ".join(spoken_bits),
+                full_reply="\n".join(lines),
+                data={"snapshot": snap, "headlines": headlines},
+                actions=actions,
+            )
+
+        # 2d. Instant Live Weather via Open-Meteo
+        wx_city = extract_weather_city(raw)
+        if wx_city and self.live_context and self.live_context.settings.nova_env != "test":
+            wx = await self.live_context.fetch_weather(wx_city)
+            if wx:
+                spoken = (
+                    f"Current weather in {wx['location']} is {wx['condition']} at "
+                    f"{wx['temperature_c']} degrees Celsius, feels like {wx['feels_like_c']}, "
+                    f"humidity {wx['humidity_percent']} percent, with wind at "
+                    f"{wx['wind_kmh']} kilometers per hour."
+                )
+                return AutonomousExecutionResult(
+                    handled=True,
+                    intent="live_weather",
+                    spoken_reply=spoken,
+                    full_reply=(
+                        f"### Live Weather — {wx['location']}\n"
+                        f"- **Condition:** {wx['condition']}\n"
+                        f"- **Temperature:** `{wx['temperature_c']}°C` "
+                        f"(feels like `{wx['feels_like_c']}°C`)\n"
+                        f"- **Humidity:** `{wx['humidity_percent']}%` · "
+                        f"**Wind:** `{wx['wind_kmh']} km/h`\n"
+                        f"- **Observed:** `{wx['observed_at']}` ({wx['source']})"
+                    ),
+                    data=wx,
+                    actions=[
+                        ExecutedAction(
+                            tool="live_weather",
+                            label=f"Weather: {wx['location']} {wx['temperature_c']}°C",
+                            status="success",
+                            detail=f"{wx['condition']} via Open-Meteo",
+                        )
+                    ],
+                )
+
+        # 2e. Instant Live News Headlines via Google News RSS
+        if (
+            self.live_context
+            and self.live_context.settings.nova_env != "test"
+            and any(
+                k in low
+                for k in (
+                    "today's news",
+                    "todays news",
+                    "latest news",
+                    "top headlines",
+                    "what's in the news",
+                    "whats in the news",
+                    "world news",
+                    "news headlines",
+                    "latest tech news",
+                    "latest ai news",
+                )
+            )
+        ):
+            topic_query = None
+            if "tech" in low:
+                topic_query = "technology"
+            elif "ai" in low or "artificial intelligence" in low:
+                topic_query = "artificial intelligence"
+            elif "cyber" in low or "security" in low:
+                topic_query = "cybersecurity"
+            news = await self.live_context.fetch_live_news(topic_query, limit=5)
+            if news:
+                top_read = ". ".join(n["title"] for n in news[:3])
+                spoken = (
+                    f"Here are today's latest "
+                    f"{(topic_query + ' ') if topic_query else ''}headlines. {top_read}."
+                )
+                lines = [f"### Live Headlines ({get_present_clock(timezone)['date_long']})"]
+                for n in news:
+                    pub = f" — *{n['published_at']}*" if n.get("published_at") else ""
+                    lines.append(f"- {n['title']}{pub}")
+                return AutonomousExecutionResult(
+                    handled=True,
+                    intent="live_news",
+                    spoken_reply=spoken,
+                    full_reply="\n".join(lines),
+                    data={"headlines": news},
+                    actions=[
+                        ExecutedAction(
+                            tool="live_web_news",
+                            label=f"Live Headlines ({len(news)})",
+                            status="success",
+                            detail="Retrieved current headlines via Google News RSS.",
                         )
                     ],
                 )
@@ -766,8 +982,7 @@ class AutonomousActionExecutor:
                 actor=actor,
                 action="autonomous.task_created",
                 detail=(
-                    f"Created task '{created_task['title']}' "
-                    f"(priority={created_task['priority']})"
+                    f"Created task '{created_task['title']}' (priority={created_task['priority']})"
                 ),
                 metadata={"task_id": created_task["id"]},
             )
@@ -929,8 +1144,7 @@ class AutonomousActionExecutor:
                             label="Desktop Companion Offline",
                             status="offline",
                             detail=(
-                                "Live CPU, RAM, and battery metrics require "
-                                "the loopback companion."
+                                "Live CPU, RAM, and battery metrics require the loopback companion."
                             ),
                         )
                     ],

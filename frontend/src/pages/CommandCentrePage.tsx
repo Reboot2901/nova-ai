@@ -55,6 +55,10 @@ interface CommandCentrePageProps {
 
 const QUICK_COMMANDS = [
   {
+    label: 'Live Present Data & News',
+    prompt: 'Give me the present data',
+  },
+  {
     label: 'Start Morning Briefing',
     prompt: 'Start my morning briefing',
   },
@@ -67,8 +71,8 @@ const QUICK_COMMANDS = [
     prompt: 'Open Calculator',
   },
   {
-    label: 'Add Task Tomorrow',
-    prompt: 'Remind me to review ISO 27001 controls tomorrow',
+    label: "Today's Headlines",
+    prompt: "Give me today's latest news",
   },
 ];
 
