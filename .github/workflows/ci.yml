@@ -22,7 +22,9 @@ jobs:
       - name: Lint with Ruff
         run: ruff check app tests
       - name: Run Pytest suite
-        run: pytest -v
+        env:
+          NOVA_ENV: test
+        run: python -m pytest -v
 
   frontend:
     runs-on: ubuntu-latest
