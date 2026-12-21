@@ -10,10 +10,13 @@ native microphone voice commands, Edge Neural TTS auto-speak, live present data
 from __future__ import annotations
 
 import hashlib
+import os
 from typing import Any
 
+import httpx
 import streamlit as st
 from nova_client import DEFAULT_API_BASE, NovaClientError, NovaStreamlitClient
+from standalone_engine import StandaloneCloudClient
 
 st.set_page_config(
     page_title="NOVA AI — Neural Optimised Virtual Assistant",
@@ -101,8 +104,55 @@ NOVA_CORE_SVG = """
 """
 
 
-def get_client() -> NovaStreamlitClient:
-    return NovaStreamlitClient(st.session_state.get("api_base", DEFAULT_API_BASE))
+def _read_secret(name: str) -> str | None:
+    try:
+        val = st.secrets.get(name)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    except Exception:
+        pass
+    env_val = os.environ.get(name)
+    return env_val.strip() if env_val and env_val.strip() else None
+
+
+def _probe_local_backend(api_base: str) -> bool:
+    try:
+        with httpx.Client(timeout=0.9, trust_env=False) as client:
+            resp = client.get(f"{api_base.rstrip('/')}/api/v1/health")
+            return resp.status_code == 200
+    except Exception:
+        return False
+
+
+def get_client() -> NovaStreamlitClient | StandaloneCloudClient:
+    api_base = _read_secret("NOVA_API_BASE_URL") or st.session_state.get(
+        "api_base", DEFAULT_API_BASE
+    )
+    if st.session_state.get("runtime_mode") is None:
+        st.session_state["runtime_mode"] = (
+            "local_backend" if _probe_local_backend(api_base) else "cloud_standalone"
+        )
+    if st.session_state["runtime_mode"] == "local_backend":
+        return NovaStreamlitClient(api_base)
+    return StandaloneCloudClient(st.session_state, api_key=_read_secret("GEMINI_API_KEY"))
+
+
+def check_optional_access_gate() -> bool:
+    """Protect a public Streamlit Cloud URL when NOVA_ACCESS_CODE is set in Secrets."""
+    required_code = _read_secret("NOVA_ACCESS_CODE")
+    if not required_code or st.session_state.get("nova_access_unlocked"):
+        return True
+    st.markdown("## NOVA AI — Private Access Gate")
+    st.caption("Enter your configured NOVA access passcode to unlock this cloud deployment.")
+    with st.form("nova_gate_form"):
+        entered = st.text_input("Access Passcode", type="password")
+        if st.form_submit_button("Unlock NOVA", type="primary"):
+            if entered.strip() == required_code:
+                st.session_state["nova_access_unlocked"] = True
+                st.rerun()
+            else:
+                st.error("Invalid access passcode.")
+    return False
 
 
 def init_state() -> None:
@@ -217,15 +267,21 @@ def render_sidebar(
         st.divider()
 
         # Quick Provider & Model Switcher
+        is_cloud = bool(getattr(client, "is_cloud_standalone", False))
         if prefs and models_data:
             models = models_data.get("models") or []
-            cur_provider = prefs.get("ai_provider", "gemini")
+            cur_provider = "gemini" if is_cloud else prefs.get("ai_provider", "gemini")
+            provider_opts = ["gemini"] if is_cloud else ["ollama", "gemini"]
             prov_label = st.selectbox(
                 "AI Provider",
-                options=["ollama", "gemini"],
-                index=0 if cur_provider == "ollama" else 1,
+                options=provider_opts,
+                index=provider_opts.index(cur_provider) if cur_provider in provider_opts else 0,
                 format_func=lambda p: (
-                    "Ollama (Local On-Device)" if p == "ollama" else "Google Gemini (Cloud)"
+                    "Ollama (Local On-Device)"
+                    if p == "ollama"
+                    else (
+                        "Google Gemini (Cloud Standalone)" if is_cloud else "Google Gemini (Cloud)"
+                    )
                 ),
             )
             matching = [m for m in models if m.get("provider") == prov_label] or models
@@ -247,6 +303,12 @@ def render_sidebar(
                     st.rerun()
                 except NovaClientError as err:
                     st.error(err.message)
+
+        if is_cloud:
+            st.caption("☁ Running in Standalone Cloud Mode (no local backend needed).")
+            if st.button("Retry Local Backend", use_container_width=True):
+                st.session_state["runtime_mode"] = None
+                st.rerun()
 
         st.session_state["auto_speak"] = st.toggle(
             "Auto-Speak Replies (Edge TTS)",
@@ -1103,33 +1165,37 @@ def page_settings_and_diagnostics(
 
 def main() -> None:
     init_state()
+    if not check_optional_access_gate():
+        return
     client = get_client()
 
     readiness: dict[str, Any] | None = None
     prefs: dict[str, Any] | None = None
     models_data: dict[str, Any] | None = None
     emergency: dict[str, Any] | None = None
-    backend_err: str | None = None
 
     try:
         readiness = client.get_readiness()
         prefs = client.get_preferences()
         models_data = client.get_models()
         emergency = client.get_emergency_stop()
-    except NovaClientError as err:
-        backend_err = err.message
+    except NovaClientError:
+        # Seamless automatic fallback to Standalone Cloud Mode if local backend goes away
+        st.session_state["runtime_mode"] = "cloud_standalone"
+        client = StandaloneCloudClient(st.session_state, api_key=_read_secret("GEMINI_API_KEY"))
+        readiness = client.get_readiness()
+        prefs = client.get_preferences()
+        models_data = client.get_models()
+        emergency = client.get_emergency_stop()
 
     page = render_sidebar(client, readiness, prefs, models_data, emergency)
 
-    if backend_err or not readiness or not prefs or not models_data:
-        st.error(
-            f"**NOVA FastAPI Backend Offline** ({client.base_url}): {backend_err or 'No response'}\n\n"
-            "Start the backend with `scripts/start-streamlit.ps1` or "
-            "`uvicorn app.main:app --host 127.0.0.1 --port 8000`."
+    if getattr(client, "is_cloud_standalone", False) and not readiness.get("ai_configured"):
+        st.warning(
+            "**Cloud Standalone Mode — API Key Needed**: Open Streamlit Cloud **Settings → Secrets** "
+            'and add `GEMINI_API_KEY = "your-key"` to enable live Gemini chat. '
+            "Clock, weather, live news, tasks, RAG documents, and Edge TTS already work!"
         )
-        if st.button("Retry Connection", type="primary"):
-            st.rerun()
-        return
 
     if page == "Command Centre":
         page_command_centre(client, readiness, prefs)
