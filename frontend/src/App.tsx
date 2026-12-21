@@ -75,6 +75,7 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   greeting_style: 'professional',
   tone: 'balanced',
   response_length: 'concise',
+  ai_provider: 'gemini',
   preferred_model: 'gemini-3.8-flash',
   ai_routing_mode: 'auto',
   ai_auto_fallback: true,

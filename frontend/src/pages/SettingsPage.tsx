@@ -280,7 +280,7 @@ export function SettingsPage({
       <section className="nova-glass rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-[#67E8F9] uppercase tracking-wider">
-            AI Intelligence &amp; Model Router (Gemini)
+            AI Intelligence &amp; Model Router ({draft.ai_provider === 'ollama' ? 'Ollama Local' : 'Gemini Cloud'})
           </h2>
           <StatusBadge
             status={
@@ -297,6 +297,64 @@ export function SettingsPage({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="sm:col-span-2">
+            <label htmlFor="pref-provider" className="block text-xs text-[#94A3B8] mb-1.5">
+              Active AI Provider
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {(
+                [
+                  {
+                    id: 'ollama' as const,
+                    title: 'Ollama (Local On-Device)',
+                    desc: 'Runs locally on your PC (zero API quotas, full privacy, works offline).',
+                  },
+                  {
+                    id: 'gemini' as const,
+                    title: 'Google Gemini (Cloud)',
+                    desc: 'Cloud API with dynamic discovery, retries, and fallback routing.',
+                  },
+                ]
+              ).map((opt) => {
+                const selected = (draft.ai_provider || 'gemini') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      const matchingModels = models.filter((m) => m.provider === opt.id);
+                      const bestModel =
+                        matchingModels.find((m) => m.recommended)?.id ||
+                        matchingModels[0]?.id ||
+                        (opt.id === 'ollama' ? 'gemma3:4b' : 'gemini-3.6-flash');
+                      setDraft({
+                        ...draft,
+                        ai_provider: opt.id,
+                        ai_routing_mode: opt.id === 'ollama' ? 'local' : 'auto',
+                        preferred_model: bestModel,
+                      });
+                    }}
+                    className={`text-left rounded-xl p-3.5 border transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-[#00D9FF]/15 border-[#00D9FF]/50 text-[#E6F1FF]'
+                        : 'bg-[#070B14]/70 border-slate-800 hover:border-slate-600 text-[#94A3B8]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-[#E6F1FF] flex items-center justify-between">
+                      <span>{opt.title}</span>
+                      {selected && (
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#00D9FF]/20 text-[#67E8F9]">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#94A3B8] mt-1 leading-relaxed">{opt.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div>
             <label htmlFor="pref-model" className="block text-xs text-[#94A3B8] mb-1.5">
               Preferred Primary Model
@@ -304,7 +362,16 @@ export function SettingsPage({
             <select
               id="pref-model"
               value={draft.preferred_model}
-              onChange={(e) => setDraft({ ...draft, preferred_model: e.target.value })}
+              onChange={(e) => {
+                const chosen = models.find((m) => m.id === e.target.value);
+                setDraft({
+                  ...draft,
+                  preferred_model: e.target.value,
+                  ai_provider: chosen?.provider === 'ollama' ? 'ollama' : draft.ai_provider,
+                  ai_routing_mode:
+                    chosen?.provider === 'ollama' ? 'local' : draft.ai_routing_mode,
+                });
+              }}
               className="w-full rounded-xl bg-[#070B14] border border-slate-700 px-3.5 py-2 text-sm text-[#E6F1FF]"
             >
               {models.map((m) => (

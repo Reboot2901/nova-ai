@@ -109,6 +109,7 @@ class UserPreferences(BaseModel):
     greeting_style: Literal["professional", "warm", "minimal"] = "professional"
     tone: Literal["formal", "balanced", "casual"] = "balanced"
     response_length: Literal["concise", "balanced", "detailed"] = "concise"
+    ai_provider: Literal["gemini", "ollama"] = "gemini"
     preferred_model: str = Field(default="gemini-3.8-flash", min_length=1, max_length=80)
     ai_routing_mode: Literal["auto", "fast", "balanced", "advanced", "local", "manual"] = "auto"
     ai_auto_fallback: bool = True
@@ -311,7 +312,7 @@ class ChatRequest(BaseModel):
     conversation_id: str | None = Field(default=None, max_length=64)
     message: str = Field(min_length=1, max_length=24_000)
     model: str | None = Field(default=None, max_length=80)
-    routing_mode: Literal["auto", "fast", "balanced", "advanced", "manual"] | None = None
+    routing_mode: Literal["auto", "fast", "balanced", "advanced", "local", "manual"] | None = None
     attachments: list[AttachmentContext] = Field(default_factory=list, max_length=5)
     temporary: bool = False
     reuse_last_user_message: bool = False

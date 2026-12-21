@@ -208,6 +208,7 @@ export interface UserPreferences {
   greeting_style: 'professional' | 'warm' | 'minimal';
   tone: 'formal' | 'balanced' | 'casual';
   response_length: 'concise' | 'balanced' | 'detailed';
+  ai_provider?: 'gemini' | 'ollama';
   preferred_model: string;
   ai_routing_mode: RoutingMode;
   ai_auto_fallback: boolean;

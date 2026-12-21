@@ -911,9 +911,10 @@ export function ChatPage({
               value={routingMode}
               onChange={(e) => setRoutingMode(e.target.value as RoutingMode)}
               disabled={isStreaming}
-              title="Model routing mode (Auto, Fast, Balanced, Advanced, Manual)"
+              title="Model routing mode (Auto, Local Ollama, Fast, Balanced, Advanced, Manual)"
               className="rounded-lg bg-[#070B14] border border-slate-700 text-xs text-[#67E8F9] px-2 py-1.5"
             >
+              <option value="local">Local (Ollama)</option>
               <option value="auto">Auto Route</option>
               <option value="fast">Fast</option>
               <option value="balanced">Balanced</option>
@@ -922,14 +923,20 @@ export function ChatPage({
             </select>
 
             <label htmlFor="nova-model-select" className="sr-only">
-              Select Gemini model
+              Select AI model
             </label>
             <select
               id="nova-model-select"
               value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
+              onChange={(e) => {
+                const chosen = models.find((m) => m.id === e.target.value);
+                setSelectedModel(e.target.value);
+                if (chosen?.provider === 'ollama') {
+                  setRoutingMode('local');
+                }
+              }}
               disabled={isStreaming}
-              className="rounded-lg bg-[#070B14] border border-[#00D9FF]/25 text-xs text-[#E6F1FF] px-2.5 py-1.5 max-w-[210px]"
+              className="rounded-lg bg-[#070B14] border border-[#00D9FF]/25 text-xs text-[#E6F1FF] px-2.5 py-1.5 max-w-[230px]"
             >
               {models.length > 0 ? (
                 models.map((m) => {

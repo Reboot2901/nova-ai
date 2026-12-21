@@ -55,6 +55,7 @@ from app.services.memory_service import (
     extract_remember_suggestion,
     validate_memory_safety,
 )
+from app.services.ollama_service import OllamaService
 from app.services.storage import NovaStorage, utc_now_iso
 from app.services.voice_service import MAX_AUDIO_BYTES, VoiceService
 
@@ -91,6 +92,36 @@ def get_autonomous(request: Request) -> AutonomousActionExecutor:
 
 def get_live_context(request: Request) -> LiveContextService:
     return request.app.state.live_context
+
+
+def get_ollama(request: Request) -> OllamaService:
+    return request.app.state.ollama
+
+
+async def _get_ollama_catalog(ollama: OllamaService, settings: Settings) -> list[dict]:
+    """Discover local Ollama models without hitting loopback during standard unit tests."""
+    is_mocked = type(ollama).get_status is not OllamaService.get_status
+    if settings.nova_env == "test" and not is_mocked:
+        return []
+    return await ollama.list_model_catalog()
+
+
+def _should_use_ollama(
+    *,
+    prefs: UserPreferences,
+    requested_model: str | None,
+    routing_mode: str | None,
+    ollama_model_ids: set[str],
+) -> bool:
+    if routing_mode == "local":
+        return True
+    if requested_model and requested_model in ollama_model_ids:
+        return True
+    if prefs.ai_provider == "ollama":
+        if requested_model and requested_model.startswith("gemini-"):
+            return False
+        return True
+    return False
 
 
 def _derive_conversation_title(message: str) -> str:
@@ -156,11 +187,14 @@ async def system_readiness(
     settings: Settings = Depends(get_app_settings),
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
     auth: AuthService = Depends(get_auth_service),
 ) -> SystemReadinessResponse:
     storage_ok = storage.ping()
-    ai_ok = gemini.is_configured
     prefs = storage.get_preferences(default_model=settings.nova_default_model)
+    using_ollama = prefs.ai_provider == "ollama" or prefs.ai_routing_mode == "local"
+
+    ai_ok = gemini.is_configured
     gemini.diagnostics.sync_configuration(
         is_configured=ai_ok, default_model=prefs.preferred_model or settings.nova_default_model
     )
@@ -178,6 +212,27 @@ async def system_readiness(
     )
     ai_status = diag_snap["ai_status"]
     ai_status_label = diag_snap["ai_status_label"]
+    ai_provider_name = "Google Gemini (google-genai)"
+    ai_check_label = "AI Provider (Gemini)"
+    default_model_out = settings.nova_default_model
+    last_ai_success = diag_snap["last_successful_request"]
+
+    ollama_status: dict | None = None
+    if using_ollama:
+        ollama_status = await ollama.get_status()
+        installed = ollama_status.get("models") or []
+        ai_ok = bool(ollama_status.get("available") and installed)
+        ai_provider_name = "Ollama (Local On-Device)"
+        ai_check_label = "AI Provider (Ollama Local)"
+        default_model_out = OllamaService.resolve_model(prefs.preferred_model, installed)
+        last_ai_success = ollama.last_successful_request
+        if ai_ok:
+            ai_status = "ai_operational"
+            ai_status_label = f"Ollama Local ({default_model_out})"
+        else:
+            ai_status = "provider_unavailable"
+            ai_status_label = "Ollama Offline"
+
     mem_count = storage.count_memories() if storage_ok else 0
     companion = request.app.state.companion
     companion_ok = await companion.ping()
@@ -185,7 +240,13 @@ async def system_readiness(
     total_agents = len(NOVA_AGENTS)
 
     setup_guidance: list[str] = []
-    if not ai_ok:
+    if using_ollama:
+        if not ai_ok:
+            setup_guidance.append(
+                f"Local Ollama is offline at {ollama.base_url} or has no pulled models. "
+                "Start Ollama and pull a model (e.g., `ollama pull gemma3:4b`)."
+            )
+    elif not ai_ok:
         setup_guidance.append(
             "Set GEMINI_API_KEY in backend/.env (key from https://aistudio.google.com/apikey) "
             "and restart the backend to enable live AI responses."
@@ -207,29 +268,38 @@ async def system_readiness(
             "Firebase Emulator Suite) to enforce Firebase ID token auth."
         )
 
-    ai_detail = (
-        "Missing GEMINI_API_KEY in backend/.env"
-        if not ai_ok
-        else (
-            f"Last verified via {diag_snap['actual_model_last_used']} "
-            f"({diag_snap['response_latency_ms']} ms) · Routing: {prefs.ai_routing_mode}"
-            if diag_snap["actual_model_last_used"]
-            and ai_status in ("ai_operational", "fallback_active")
-            else f"{diag_snap['recent_error_message']}"
-            if diag_snap["recent_error_message"]
-            and ai_status
-            in (
-                "service_degraded",
-                "rate_limited",
-                "authentication_failed",
-                "provider_unavailable",
-            )
+    if using_ollama and ollama_status is not None:
+        installed_list = ollama_status.get("models") or []
+        ai_detail = (
+            f"Running locally on {ollama.base_url} · Active: {default_model_out} · "
+            f"{len(installed_list)} local model(s) installed (zero cloud quota)"
+            if ai_ok
+            else f"Ollama offline or no models installed at {ollama.base_url}"
+        )
+    else:
+        ai_detail = (
+            "Missing GEMINI_API_KEY in backend/.env"
+            if not ai_ok
             else (
-                f"API key configured via {settings.gemini_key_source} "
-                f"(selected: {prefs.preferred_model}); run chat or Test AI Connection."
+                f"Last verified via {diag_snap['actual_model_last_used']} "
+                f"({diag_snap['response_latency_ms']} ms) · Routing: {prefs.ai_routing_mode}"
+                if diag_snap["actual_model_last_used"]
+                and ai_status in ("ai_operational", "fallback_active")
+                else f"{diag_snap['recent_error_message']}"
+                if diag_snap["recent_error_message"]
+                and ai_status
+                in (
+                    "service_degraded",
+                    "rate_limited",
+                    "authentication_failed",
+                    "provider_unavailable",
+                )
+                else (
+                    f"API key configured via {settings.gemini_key_source} "
+                    f"(selected: {prefs.preferred_model}); run chat or Test AI Connection."
+                )
             )
         )
-    )
 
     checks = [
         ReadinessCheck(
@@ -245,7 +315,7 @@ async def system_readiness(
         ),
         ReadinessCheck(
             key="ai_provider",
-            label="AI Provider (Gemini)",
+            label=ai_check_label,
             status=ai_status,  # type: ignore[arg-type]
             display_status=ai_status_label,
             detail=ai_detail,
@@ -388,9 +458,9 @@ async def system_readiness(
         ai_configured=ai_ok,
         ai_status=ai_status,
         ai_status_label=ai_status_label,
-        last_ai_success_at=diag_snap["last_successful_request"],
-        ai_provider="Google Gemini (google-genai)",
-        default_model=settings.nova_default_model,
+        last_ai_success_at=last_ai_success,
+        ai_provider=ai_provider_name,
+        default_model=default_model_out,
         checked_at=utc_now_iso(),
         checks=checks,
         setup_guidance=setup_guidance,
@@ -401,16 +471,37 @@ async def system_readiness(
 async def list_models(
     refresh: bool = Query(default=False),
     settings: Settings = Depends(get_app_settings),
+    storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
 ) -> ModelsResponse:
-    discovered = await gemini.discover_models(force=refresh)
+    prefs = storage.get_preferences(default_model=settings.nova_default_model)
+    discovered_gemini = await gemini.discover_models(force=refresh)
+    ollama_dicts = await _get_ollama_catalog(ollama, settings)
+    ollama_items = [ModelCatalogItem(**d) for d in ollama_dicts]
+    gemini_items = [ModelCatalogItem(**m.to_dict()) for m in discovered_gemini]
     meta = gemini.router.discovery_metadata
+
+    using_ollama = prefs.ai_provider == "ollama" or prefs.ai_routing_mode == "local"
+    if using_ollama and ollama_items:
+        combined = ollama_items + gemini_items
+        ollama_ids = [m.id for m in ollama_items]
+        default_m = OllamaService.resolve_model(prefs.preferred_model, ollama_ids)
+        return ModelsResponse(
+            default_model=default_m,
+            ai_configured=True,
+            discovery_source="ollama_local_api",
+            discovered_at=utc_now_iso(),
+            models=combined,
+        )
+
+    combined = gemini_items + ollama_items
     return ModelsResponse(
         default_model=settings.nova_default_model,
-        ai_configured=gemini.is_configured,
+        ai_configured=gemini.is_configured or bool(ollama_items),
         discovery_source=meta["discovery_source"],
         discovered_at=meta["discovered_at"],
-        models=[ModelCatalogItem(**m.to_dict()) for m in discovered],
+        models=combined,
     )
 
 
@@ -427,12 +518,14 @@ async def list_ai_providers(
 async def get_ai_diagnostics(
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
     providers: ProviderRegistry = Depends(get_providers),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
     catalog = await gemini.discover_models(force=False)
+    ollama_catalog = await _get_ollama_catalog(ollama, settings)
     gemini.diagnostics.sync_configuration(
         is_configured=gemini.is_configured,
         default_model=prefs.preferred_model or settings.nova_default_model,
@@ -440,21 +533,41 @@ async def get_ai_diagnostics(
     operational_count = sum(1 for m in catalog if m.availability_status == "operational")
     diag = gemini.diagnostics.snapshot(
         is_configured=gemini.is_configured,
-        discovered_count=len(catalog),
-        operational_count=operational_count,
+        discovered_count=len(catalog) + len(ollama_catalog),
+        operational_count=operational_count + len(ollama_catalog),
         routing_mode=prefs.ai_routing_mode,
         auto_fallback_enabled=prefs.ai_auto_fallback,
         fallback_models=prefs.ai_fallback_models,
     )
-    usage = diag.get("last_token_usage") or {}
-    in_tok = int(usage.get("prompt_tokens") or 0)
-    out_tok = int(usage.get("output_tokens") or 0)
-    diag["estimated_last_cost_usd"] = round(
-        (in_tok / 1_000_000) * 0.15 + (out_tok / 1_000_000) * 0.60, 6
-    )
+    if prefs.ai_provider == "ollama" or prefs.ai_routing_mode == "local":
+        ollama_ids = [m["id"] for m in ollama_catalog]
+        ollama_online = bool(ollama_ids)
+        diag["configured_provider"] = "Ollama (Local On-Device)"
+        diag["selected_model"] = OllamaService.resolve_model(prefs.preferred_model, ollama_ids)
+        diag["actual_model_last_used"] = ollama.last_model_used or diag["selected_model"]
+        diag["api_configured"] = ollama_online
+        diag["ai_status"] = "ai_operational" if ollama_online else "provider_unavailable"
+        diag["ai_status_label"] = (
+            f"Ollama Local ({diag['selected_model']})" if ollama_online else "Ollama Offline"
+        )
+        diag["provider_availability"] = "available" if ollama_online else "unavailable"
+        diag["last_successful_request"] = ollama.last_successful_request
+        diag["last_failed_request"] = ollama.last_failed_request
+        diag["response_latency_ms"] = ollama.last_latency_ms
+        diag["recent_error_code"] = ollama.recent_error_code
+        diag["recent_error_message"] = ollama.recent_error_message
+        diag["last_token_usage"] = ollama.last_token_usage
+        diag["estimated_last_cost_usd"] = 0.0
+    else:
+        usage = diag.get("last_token_usage") or {}
+        in_tok = int(usage.get("prompt_tokens") or 0)
+        out_tok = int(usage.get("output_tokens") or 0)
+        diag["estimated_last_cost_usd"] = round(
+            (in_tok / 1_000_000) * 0.15 + (out_tok / 1_000_000) * 0.60, 6
+        )
     diag["discovery"] = gemini.router.discovery_metadata
     diag["providers"] = await providers.list_providers()
-    diag["models"] = [m.to_dict() for m in catalog]
+    diag["models"] = ollama_catalog + [m.to_dict() for m in catalog]
     return diag
 
 
@@ -463,12 +576,18 @@ async def run_ai_diagnostics_probe(
     payload: AITestConnectionRequest | None = None,
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
     """V2.0 Section 57 endpoint alias performing a real small AI connection test."""
     return await test_ai_connection(
-        payload=payload, storage=storage, gemini=gemini, settings=settings, user=user
+        payload=payload,
+        storage=storage,
+        gemini=gemini,
+        ollama=ollama,
+        settings=settings,
+        user=user,
     )
 
 
@@ -477,17 +596,29 @@ async def test_ai_connection(
     payload: AITestConnectionRequest | None = None,
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
     req_model = payload.model if payload and payload.model else prefs.preferred_model
     allow_fb = payload.allow_fallback if payload else False
-    result = await gemini.test_connection(
-        model=req_model,
+    ollama_catalog = await _get_ollama_catalog(ollama, settings)
+    ollama_ids = {m["id"] for m in ollama_catalog}
+
+    if _should_use_ollama(
         prefs=prefs,
-        allow_fallback=allow_fb,
-    )
+        requested_model=req_model,
+        routing_mode=prefs.ai_routing_mode,
+        ollama_model_ids=ollama_ids,
+    ):
+        result = await ollama.test_connection(model=req_model)
+    else:
+        result = await gemini.test_connection(
+            model=req_model,
+            prefs=prefs,
+            allow_fallback=allow_fb,
+        )
     storage.log_activity(
         action="ai.connection_tested",
         detail=(
@@ -532,12 +663,17 @@ async def update_preferences(
     prefs: UserPreferences,
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> UserPreferences:
     known = gemini.router.known_model_ids(is_configured=gemini.is_configured)
-    valid_ids = ALLOWED_MODEL_IDS | known
-    if prefs.preferred_model not in valid_ids:
+    ollama_catalog = await _get_ollama_catalog(ollama, settings)
+    ollama_ids = {m["id"] for m in ollama_catalog}
+    valid_ids = ALLOWED_MODEL_IDS | known | ollama_ids
+    if prefs.ai_provider == "ollama" and ollama_ids and prefs.preferred_model not in ollama_ids:
+        prefs.preferred_model = OllamaService.resolve_model(prefs.preferred_model, list(ollama_ids))
+    elif prefs.preferred_model not in valid_ids:
         prefs.preferred_model = settings.nova_default_model
     saved = storage.save_preferences(prefs, owner_id=user.uid)
     storage.log_activity(
@@ -775,12 +911,14 @@ async def create_conversation(
     payload: CreateConversationRequest,
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> ConversationSummary:
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
     known = gemini.router.known_model_ids(is_configured=gemini.is_configured)
-    valid_ids = ALLOWED_MODEL_IDS | known
+    ollama_ids = {m["id"] for m in await _get_ollama_catalog(ollama, settings)}
+    valid_ids = ALLOWED_MODEL_IDS | known | ollama_ids
     model = (
         payload.model
         if payload.model in valid_ids
@@ -836,10 +974,13 @@ async def update_conversation(
     payload: UpdateConversationRequest,
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
+    settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> ConversationSummary:
     known = gemini.router.known_model_ids(is_configured=gemini.is_configured)
-    valid_ids = ALLOWED_MODEL_IDS | known
+    ollama_ids = {m["id"] for m in await _get_ollama_catalog(ollama, settings)}
+    valid_ids = ALLOWED_MODEL_IDS | known | ollama_ids
     if payload.model is not None and payload.model not in valid_ids:
         raise HTTPException(
             status_code=400,
@@ -1186,8 +1327,22 @@ async def _iter_stream_events(
     routing_mode: str | None = None,
     cancel_event: asyncio.Event | None = None,
     live_context: str | None = None,
+    ollama: OllamaService | None = None,
+    use_ollama: bool = False,
 ) -> AsyncIterator[StreamEvent]:
-    """Iterate rich StreamEvents while remaining compatible with legacy stream_chat stubs."""
+    """Iterate rich StreamEvents across Ollama local or Gemini cloud providers."""
+    if use_ollama and ollama is not None:
+        async for ev in ollama.stream_chat_events(
+            history=history,
+            prefs=prefs,
+            model=model,
+            recalled_memories=recalled_memories,
+            cancel_event=cancel_event,
+            live_context=live_context,
+        ):
+            yield ev
+        return
+
     if type(gemini).stream_chat is not GeminiService.stream_chat:
         last_usage: dict[str, int] | None = None
         async for delta, usage in gemini.stream_chat(
@@ -1230,13 +1385,26 @@ async def chat_completion(
     payload: ChatRequest,
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
     memory_svc: MemoryService = Depends(get_memory),
     live_ctx: LiveContextService = Depends(get_live_context),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> ChatResponse:
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
-    model = gemini.resolve_model(payload.model, prefs)
+    ollama_ids = {m["id"] for m in await _get_ollama_catalog(ollama, settings)}
+    effective_mode = payload.routing_mode or prefs.ai_routing_mode
+    use_ollama = _should_use_ollama(
+        prefs=prefs,
+        requested_model=payload.model,
+        routing_mode=effective_mode,
+        ollama_model_ids=ollama_ids,
+    )
+    model = (
+        OllamaService.resolve_model(payload.model or prefs.preferred_model, list(ollama_ids))
+        if use_ollama
+        else gemini.resolve_model(payload.model, prefs)
+    )
     live_ctx_block, _ = await live_ctx.build_prompt_context(
         prompt=payload.message,
         owner_id=user.uid,
@@ -1256,12 +1424,21 @@ async def chat_completion(
         temp_history = _build_temp_history(payload, model)
         user_msg = temp_history[-1]
         try:
-            result = await gemini.generate_chat(
-                history=temp_history,
-                prefs=prefs,
-                model=model,
-                recalled_memories=[],
-            )
+            if use_ollama:
+                result = await ollama.chat(
+                    history=temp_history,
+                    prefs=prefs,
+                    model=model,
+                    recalled_memories=[],
+                    live_context=live_ctx_block,
+                )
+            else:
+                result = await gemini.generate_chat(
+                    history=temp_history,
+                    prefs=prefs,
+                    model=model,
+                    recalled_memories=[],
+                )
         except NovaAIError as err:
             raise HTTPException(
                 status_code=err.status_code,
@@ -1338,16 +1515,25 @@ async def chat_completion(
     assert updated_conv is not None
 
     try:
-        gen_kwargs: dict = {
-            "history": updated_conv.messages,
-            "prefs": prefs,
-            "model": model,
-            "recalled_memories": recalled,
-        }
-        if type(gemini).generate_chat is GeminiService.generate_chat:
-            gen_kwargs["routing_mode"] = payload.routing_mode
-            gen_kwargs["live_context"] = live_ctx_block
-        result = await gemini.generate_chat(**gen_kwargs)
+        if use_ollama:
+            result = await ollama.chat(
+                history=updated_conv.messages,
+                prefs=prefs,
+                model=model,
+                recalled_memories=recalled,
+                live_context=live_ctx_block,
+            )
+        else:
+            gen_kwargs: dict = {
+                "history": updated_conv.messages,
+                "prefs": prefs,
+                "model": model,
+                "recalled_memories": recalled,
+            }
+            if type(gemini).generate_chat is GeminiService.generate_chat:
+                gen_kwargs["routing_mode"] = payload.routing_mode
+                gen_kwargs["live_context"] = live_ctx_block
+            result = await gemini.generate_chat(**gen_kwargs)
     except NovaAIError as err:
         storage.log_activity(
             action="chat.error",
@@ -1418,6 +1604,7 @@ async def chat_stream(
     request: Request,
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
     memory_svc: MemoryService = Depends(get_memory),
     autonomous: AutonomousActionExecutor = Depends(get_autonomous),
     live_ctx: LiveContextService = Depends(get_live_context),
@@ -1425,8 +1612,19 @@ async def chat_stream(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> StreamingResponse:
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
-    model = gemini.resolve_model(payload.model, prefs)
     effective_mode = payload.routing_mode or prefs.ai_routing_mode
+    ollama_ids = {m["id"] for m in await _get_ollama_catalog(ollama, settings)}
+    use_ollama = _should_use_ollama(
+        prefs=prefs,
+        requested_model=payload.model,
+        routing_mode=effective_mode,
+        ollama_model_ids=ollama_ids,
+    )
+    model = (
+        OllamaService.resolve_model(payload.model or prefs.preferred_model, list(ollama_ids))
+        if use_ollama
+        else gemini.resolve_model(payload.model, prefs)
+    )
     recalled = await _retrieve_relevant_memories(
         prompt=payload.message,
         prefs=prefs,
@@ -1612,6 +1810,8 @@ async def chat_stream(
                 routing_mode=effective_mode,
                 cancel_event=cancel_ev,
                 live_context=live_ctx_block,
+                ollama=ollama,
+                use_ollama=use_ollama,
             ):
                 if await request.is_disconnected():
                     cancel_ev.set()
@@ -1751,7 +1951,9 @@ async def regenerate_last_response(
     model: str | None = Query(default=None, max_length=80),
     storage: NovaStorage = Depends(get_storage),
     gemini: GeminiService = Depends(get_gemini),
+    ollama: OllamaService = Depends(get_ollama),
     memory_svc: MemoryService = Depends(get_memory),
+    live_ctx: LiveContextService = Depends(get_live_context),
     settings: Settings = Depends(get_app_settings),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> StreamingResponse:
@@ -1775,7 +1977,18 @@ async def regenerate_last_response(
     assert refreshed is not None
 
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
-    resolved_model = gemini.resolve_model(model or refreshed.model, prefs)
+    ollama_ids = {m["id"] for m in await _get_ollama_catalog(ollama, settings)}
+    use_ollama = _should_use_ollama(
+        prefs=prefs,
+        requested_model=model or refreshed.model,
+        routing_mode=prefs.ai_routing_mode,
+        ollama_model_ids=ollama_ids,
+    )
+    resolved_model = (
+        OllamaService.resolve_model(model or refreshed.model, list(ollama_ids))
+        if use_ollama
+        else gemini.resolve_model(model or refreshed.model, prefs)
+    )
     last_user_prompt = next(
         (m.content for m in reversed(refreshed.messages) if m.role == "user"), ""
     )
@@ -1786,6 +1999,12 @@ async def regenerate_last_response(
         owner_id=user.uid,
         storage=storage,
         memory_svc=memory_svc,
+    )
+    live_ctx_block, _ = await live_ctx.build_prompt_context(
+        prompt=last_user_prompt,
+        owner_id=user.uid,
+        timezone_name=prefs.timezone,
+        enable_live_web=True,
     )
 
     async def event_generator() -> AsyncIterator[str]:
@@ -1817,6 +2036,9 @@ async def regenerate_last_response(
                 recalled_memories=recalled,
                 routing_mode=prefs.ai_routing_mode,
                 cancel_event=cancel_ev,
+                live_context=live_ctx_block,
+                ollama=ollama,
+                use_ollama=use_ollama,
             ):
                 if await request.is_disconnected():
                     cancel_ev.set()

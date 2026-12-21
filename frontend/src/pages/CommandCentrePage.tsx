@@ -247,9 +247,18 @@ export function CommandCentrePage({
                   {getTimeOfDayGreeting(preferences.preferred_name, preferences.greeting_style, now)}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#94A3B8] mt-1">
-                  Model: <span className="text-[#67E8F9] font-mono">{preferences.preferred_model}</span>
-                  {' · '}Voice: <span className="text-[#E6F1FF]">{preferences.voice_auto_speak && !preferences.voice_muted ? 'Auto-Speak ON' : 'Muted'}</span>
-                  {' · '}Autonomous Actions: <span className="text-[#86EFAC]">Active</span>
+                  Provider:{' '}
+                  <span className="text-[#67E8F9] font-medium">
+                    {preferences.ai_provider === 'ollama' ? 'Ollama Local' : 'Gemini Cloud'}
+                  </span>
+                  {' · '}Model:{' '}
+                  <span className="text-[#67E8F9] font-mono">{preferences.preferred_model}</span>
+                  {' · '}Voice:{' '}
+                  <span className="text-[#E6F1FF]">
+                    {preferences.voice_auto_speak && !preferences.voice_muted
+                      ? 'Auto-Speak ON'
+                      : 'Muted'}
+                  </span>
                 </p>
               </div>
 
@@ -404,8 +413,10 @@ export function CommandCentrePage({
                 readinessError
                   ? 'Backend unreachable'
                   : readiness?.ai_configured
-                    ? 'Gemini SDK · Voice Ready'
-                    : 'Awaiting Gemini API key'
+                    ? preferences.ai_provider === 'ollama'
+                      ? `Ollama Local · ${preferences.preferred_model}`
+                      : 'Gemini SDK · Voice Ready'
+                    : 'Awaiting AI provider'
               }
             />
           </div>

@@ -55,6 +55,7 @@ def create_app(
     auth: AuthService | None = None,
     memory: MemoryService | None = None,
     companion: SystemCompanionService | None = None,
+    ollama: OllamaService | None = None,
 ) -> FastAPI:
     """Create and configure the NOVA AI FastAPI application."""
     resolved_settings = settings or get_settings()
@@ -81,7 +82,7 @@ def create_app(
         db_path=resolved_settings.resolved_sqlite_path,
         orchestrator=resolved_orchestrator,
     )
-    resolved_ollama = OllamaService(resolved_settings)
+    resolved_ollama = ollama or OllamaService(resolved_settings)
     resolved_mobility = MobilitySyncService(resolved_settings.resolved_sqlite_path)
     resolved_providers = ProviderRegistry(
         gemini=resolved_gemini, ollama=resolved_ollama, settings=resolved_settings
