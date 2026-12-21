@@ -172,7 +172,7 @@ def render_sidebar(
     emergency: dict[str, Any] | None,
 ) -> str:
     with st.sidebar:
-        st.markdown(
+        st.html(
             f"""
             <div style="display:flex;align-items:center;gap:12px;padding:4px 0 12px 0;">
               {NOVA_CORE_SVG}
@@ -181,8 +181,7 @@ def render_sidebar(
                 <p class="nova-core-sub">V2.0 · Streamlit Edition</p>
               </div>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
         if readiness:
@@ -354,7 +353,7 @@ def page_command_centre(
     headlines = present.get("headlines") or []
 
     if clock:
-        st.markdown(
+        st.html(
             f"""
             <div class="nova-card">
               <div style="font-size:0.78rem;color:#67E8F9;text-transform:uppercase;letter-spacing:0.08em;">
@@ -364,8 +363,7 @@ def page_command_centre(
                 {clock.get("human_summary", "")}
               </div>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
     m1, m2, m3, m4, m5 = st.columns(5)
@@ -406,7 +404,7 @@ def page_command_centre(
                 if status in ("local_dev", "ai_configured", "unconfigured", "service_degraded")
                 else "nova-badge-err"
             )
-            st.markdown(
+            st.html(
                 f"""
                 <div class="nova-card" style="padding:0.65rem 0.9rem;margin-bottom:0.5rem;">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
@@ -417,14 +415,13 @@ def page_command_centre(
                     <span class="nova-badge {badge_cls}">{chk.get("display_status")}</span>
                   </div>
                 </div>
-                """,
-                unsafe_allow_html=True,
+                """
             )
 
     with right:
         if wx:
             st.subheader(f"Live Weather — {wx.get('location')}")
-            st.markdown(
+            st.html(
                 f"""
                 <div class="nova-card">
                   <div style="font-size:1.5rem;font-weight:700;color:#67E8F9;">
@@ -434,8 +431,7 @@ def page_command_centre(
                     Feels like {wx.get("feels_like_c")}°C · Humidity {wx.get("humidity_percent")}% · Wind {wx.get("wind_kmh")} km/h
                   </div>
                 </div>
-                """,
-                unsafe_allow_html=True,
+                """
             )
 
         st.subheader("Today's Live Headlines")
@@ -539,7 +535,7 @@ def page_chat_and_voice(
             st.session_state["active_conv_id"] = None
 
     if not messages:
-        st.markdown(
+        st.html(
             """
             <div class="nova-card">
               <strong>NOVA Core Ready</strong><br/>
@@ -549,8 +545,7 @@ def page_chat_and_voice(
                 and speaks replies aloud via Edge Neural TTS.
               </span>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
     for idx, msg in enumerate(messages):

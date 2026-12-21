@@ -89,7 +89,7 @@ class NovaStreamlitClient:
         params: dict[str, Any] = {"include_news": str(include_news).lower()}
         if city and city.strip():
             params["city"] = city.strip()
-        return self._request("GET", "/api/v1/system/present-data", params=params, timeout=12.0)
+        return self._request("GET", "/api/v1/system/present-data", params=params, timeout=22.0)
 
     def get_models(self, *, refresh: bool = False) -> dict[str, Any]:
         return self._request(

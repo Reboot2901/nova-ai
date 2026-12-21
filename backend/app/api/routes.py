@@ -1121,14 +1121,23 @@ async def get_present_data(
 ) -> dict:
     """Return real-time local date/time, workspace state, PC telemetry, and optional live web."""
     prefs = storage.get_preferences(default_model=settings.nova_default_model, owner_id=user.uid)
-    snapshot = await live_ctx.build_workspace_snapshot(
-        owner_id=user.uid, timezone_name=prefs.timezone
+    snap_coro = live_ctx.build_workspace_snapshot(owner_id=user.uid, timezone_name=prefs.timezone)
+    news_coro = (
+        live_ctx.fetch_live_news(None, limit=5)
+        if (include_news and settings.nova_env != "test")
+        else asyncio.sleep(0, result=None)
     )
+    wx_coro = (
+        live_ctx.fetch_weather(city)
+        if (city and settings.nova_env != "test")
+        else asyncio.sleep(0, result=None)
+    )
+    snapshot, headlines, weather = await asyncio.gather(snap_coro, news_coro, wx_coro)
     out: dict = {"snapshot": snapshot}
-    if include_news and settings.nova_env != "test":
-        out["headlines"] = await live_ctx.fetch_live_news(None, limit=5)
-    if city and settings.nova_env != "test":
-        out["weather"] = await live_ctx.fetch_weather(city)
+    if headlines is not None:
+        out["headlines"] = headlines
+    if weather is not None:
+        out["weather"] = weather
     return out
 
 
