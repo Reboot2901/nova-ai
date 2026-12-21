@@ -1256,3 +1256,321 @@ class StandaloneCloudClient:
 
     def get_activity(self, limit: int = 40) -> dict[str, Any]:
         return {"items": list(self._db["activity"][:limit])}
+
+    # --- Auto-Pilot Multi-Step Mission Runner ---
+
+    def run_autopilot_mission(
+        self, goal: str, *, city: str = "Bengaluru"
+    ) -> Iterator[dict[str, Any]]:
+        """Autonomously plan and execute a multi-step NOVA Pilot mission step-by-step."""
+        if self._db["emergency_stop"]["active"]:
+            yield {
+                "kind": "blocked",
+                "message": "Global Emergency Stop is active. Resume operations before starting Auto-Pilot.",
+            }
+            return
+
+        cleaned = goal.strip()
+        low = cleaned.lower()
+        prefs = self._db["prefs"]
+        clock = _present_clock(prefs.get("timezone", "Asia/Kolkata"))
+        target_city = _extract_city(cleaned) or city or "Bengaluru"
+
+        steps: list[tuple[str, str]] = [
+            ("clock", "Verify real-time clock & workspace state"),
+        ]
+        if any(
+            k in low
+            for k in ("weather", "daily", "routine", "briefing", "morning", "present", "pilot")
+        ):
+            steps.append(("weather", f"Fetch live weather for {target_city}"))
+        if any(
+            k in low
+            for k in (
+                "news",
+                "headline",
+                "daily",
+                "routine",
+                "briefing",
+                "present",
+                "research",
+                "pilot",
+                "intelligence",
+            )
+        ):
+            steps.append(("news", "Gather today's live headlines"))
+        if any(
+            k in low
+            for k in (
+                "task",
+                "remind",
+                "todo",
+                "plan",
+                "study",
+                "daily",
+                "routine",
+                "briefing",
+                "pilot",
+            )
+        ):
+            steps.append(("tasks", "Review pending tasks & reminders"))
+        if re.search(r"(?:remind me to|add a? ?task|create a? ?task)\s+", low):
+            steps.append(("create_task", "Create requested task autonomously"))
+        if any(k in low for k in ("send email", "draft email", "email to", "follow-up")):
+            steps.append(("approval_email", "Prepare email draft & queue in Approval Centre"))
+        if self.api_configured:
+            steps.append(
+                (
+                    "ai_synthesis",
+                    f"Synthesise executive Auto-Pilot plan ({prefs['preferred_model']})",
+                )
+            )
+
+        total = len(steps)
+        yield {"kind": "plan", "goal": cleaned, "steps": [title for _, title in steps]}
+
+        context_lines: list[str] = [f"Clock: {clock['human_summary']}"]
+        actions_done: list[dict[str, Any]] = []
+        spoken_parts: list[str] = [f"Auto-Pilot mission complete for {clock['date_long']}."]
+
+        for idx, (step_key, title) in enumerate(steps, 1):
+            if self._db["emergency_stop"]["active"]:
+                yield {"kind": "blocked", "message": "Mission halted by Global Emergency Stop."}
+                return
+
+            yield {"kind": "step_start", "index": idx, "total": total, "title": title}
+
+            if step_key == "clock":
+                detail = clock["human_summary"]
+                actions_done.append(
+                    {
+                        "tool": "live_clock",
+                        "label": f"Clock {clock['time_12h']}",
+                        "status": "success",
+                    }
+                )
+                yield {
+                    "kind": "step_done",
+                    "index": idx,
+                    "total": total,
+                    "title": title,
+                    "status": "success",
+                    "detail": detail,
+                }
+
+            elif step_key == "weather":
+                wx = self._fetch_weather(target_city)
+                if wx:
+                    detail = f"{wx['location']}: {wx['temperature_c']}°C, {wx['condition']} (humidity {wx['humidity_percent']}%)"
+                    context_lines.append(f"Weather: {detail}")
+                    spoken_parts.append(
+                        f"Weather in {wx['location']} is {wx['condition']} at {wx['temperature_c']} degrees Celsius."
+                    )
+                    actions_done.append(
+                        {
+                            "tool": "live_weather",
+                            "label": f"{wx['location']} {wx['temperature_c']}°C",
+                            "status": "success",
+                        }
+                    )
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "success",
+                        "detail": detail,
+                    }
+                else:
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "info",
+                        "detail": f"Weather unavailable for {target_city}.",
+                    }
+
+            elif step_key == "news":
+                topic = (
+                    "artificial intelligence"
+                    if "ai" in low
+                    else ("cybersecurity" if "security" in low else None)
+                )
+                news = self._fetch_news(topic, limit=4)
+                if news:
+                    detail = f"Retrieved {len(news)} live headlines. Top: {news[0]['title']}"
+                    context_lines.append(
+                        "Headlines:\n" + "\n".join(f"- {n['title']}" for n in news)
+                    )
+                    spoken_parts.append(f"Top headline: {news[0]['title']}.")
+                    actions_done.append(
+                        {
+                            "tool": "live_news",
+                            "label": f"{len(news)} Live Headlines",
+                            "status": "success",
+                        }
+                    )
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "success",
+                        "detail": detail,
+                    }
+                else:
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "info",
+                        "detail": "Live news feed unreachable right now.",
+                    }
+
+            elif step_key == "tasks":
+                active = [t for t in self._db["tasks"] if not t["completed"]]
+                detail = f"{len(active)} active task(s), {len(self._db['reminders'])} reminder(s)"
+                if active:
+                    context_lines.append(
+                        "Active tasks: " + "; ".join(t["title"] for t in active[:5])
+                    )
+                spoken_parts.append(f"You have {len(active)} pending tasks.")
+                actions_done.append(
+                    {"tool": "tasks", "label": f"{len(active)} Active Tasks", "status": "success"}
+                )
+                yield {
+                    "kind": "step_done",
+                    "index": idx,
+                    "total": total,
+                    "title": title,
+                    "status": "success",
+                    "detail": detail,
+                }
+
+            elif step_key == "create_task":
+                m = re.search(
+                    r"(?:remind me to|add a? ?task(?: to)?|create a? ?task(?: to)?)\s+(.+)",
+                    cleaned,
+                    flags=re.I,
+                )
+                raw_task = m.group(1).strip() if m else cleaned
+                task_txt = re.split(
+                    r",?\s+and\s+(?:create|draft|send|prepare|give|check|write)\b",
+                    raw_task,
+                    maxsplit=1,
+                    flags=re.I,
+                )[0].strip(" ,.")
+                created = self.parse_create_task(task_txt or raw_task)["task"]
+                detail = f"Created task: {created['title']} ({created['priority']})"
+                context_lines.append(detail)
+                spoken_parts.append(f"Added task {created['title']}.")
+                actions_done.append(
+                    {
+                        "tool": "tasks_create",
+                        "label": f"Task: {created['title'][:28]}",
+                        "status": "success",
+                    }
+                )
+                yield {
+                    "kind": "step_done",
+                    "index": idx,
+                    "total": total,
+                    "title": title,
+                    "status": "success",
+                    "detail": detail,
+                }
+
+            elif step_key == "approval_email":
+                rcpt_m = re.search(r"email\s+(?:to\s+)?([^\s,]+@[^\s,]+)", cleaned, flags=re.I)
+                rcpt = rcpt_m.group(1) if rcpt_m else "recipient@example.com"
+                aid = uuid.uuid4().hex[:10]
+                h = hashlib.sha256(f"send_email:{rcpt}:{cleaned[:80]}".encode()).hexdigest()
+                self._db["approvals"].insert(
+                    0,
+                    {
+                        "id": aid,
+                        "action": "send_email",
+                        "target": rcpt,
+                        "args_hash": h,
+                        "expected_impact": f"Auto-Pilot drafted external email to {rcpt} for: {cleaned[:100]}",
+                        "status": "pending",
+                    },
+                )
+                detail = f"Queued email draft to {rcpt} in Approval Centre (human confirmation required)."
+                context_lines.append(detail)
+                spoken_parts.append(f"An email draft to {rcpt} is queued in your Approval Centre.")
+                actions_done.append(
+                    {
+                        "tool": "approval_centre",
+                        "label": f"Approval Queued ({rcpt})",
+                        "status": "queued_approval",
+                    }
+                )
+                yield {
+                    "kind": "step_done",
+                    "index": idx,
+                    "total": total,
+                    "title": title,
+                    "status": "queued_approval",
+                    "detail": detail,
+                }
+
+            elif step_key == "ai_synthesis":
+                ai_prompt = (
+                    f"Auto-Pilot Mission Goal: {cleaned}\n\n"
+                    f"Verified Live Context gathered by NOVA:\n" + "\n".join(context_lines) + "\n\n"
+                    "Produce a crisp, practical executive Auto-Pilot briefing with top 3 recommended next actions."
+                )
+                ai_chunks: list[str] = []
+                used_model = prefs["preferred_model"]
+                for ev_name, ev_data in self.stream_chat(
+                    message=ai_prompt,
+                    model=prefs["preferred_model"],
+                    temporary=True,
+                    autonomous_actions=False,
+                ):
+                    if ev_name == "delta":
+                        ai_chunks.append(str(ev_data.get("text") or ""))
+                    elif ev_name == "done" and ev_data.get("model_used"):
+                        used_model = str(ev_data["model_used"])
+                ai_summary = "".join(ai_chunks).strip()
+                if ai_summary:
+                    context_lines.append("\n### NOVA Executive Plan\n" + ai_summary)
+                    spoken_parts = [ai_summary[:700]]
+                    actions_done.append(
+                        {
+                            "tool": "ai_synthesis",
+                            "label": f"Synthesised ({used_model})",
+                            "status": "success",
+                        }
+                    )
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "success",
+                        "detail": f"Generated via {used_model}",
+                    }
+                else:
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "info",
+                        "detail": "AI synthesis skipped (provider busy).",
+                    }
+
+        self._log(
+            "autopilot.completed",
+            f"Auto-Pilot finished '{cleaned[:60]}' ({len(actions_done)} steps)",
+        )
+        yield {
+            "kind": "complete",
+            "summary_markdown": "\n\n".join(context_lines),
+            "spoken_summary": " ".join(spoken_parts),
+            "actions": actions_done,
+        }

@@ -107,3 +107,69 @@ def test_standalone_cloud_mode_autonomous_tasks_approvals_and_secret_guards() ->
     assert up["chunk_count"] >= 1
     q = cloud.query_documents("ISO 27001 access control")
     assert len(q["matches"]) >= 1
+
+
+def test_autopilot_mission_plans_executes_queues_approval_and_respects_emergency_stop(
+    monkeypatch,
+) -> None:
+    from standalone_engine import StandaloneCloudClient
+
+    state: dict = {}
+    cloud = StandaloneCloudClient(state, api_key="")
+
+    # Stub external HTTP weather/news fetches so unit test is deterministic & fast
+    monkeypatch.setattr(
+        cloud,
+        "_fetch_weather",
+        lambda city: {
+            "location": city,
+            "temperature_c": 26.5,
+            "feels_like_c": 27.0,
+            "humidity_percent": 60,
+            "wind_kmh": 11.2,
+            "condition": "Partly Cloudy",
+        },
+    )
+    monkeypatch.setattr(
+        cloud,
+        "_fetch_news",
+        lambda query=None, limit=4: [
+            {"title": "AI Safety Benchmark Released", "published_at": "Today", "link": ""}
+        ],
+    )
+
+    mission = (
+        "Run my daily briefing, remind me to review ISO 27001 controls tomorrow, "
+        "and draft an email to team@example.com with today's status"
+    )
+    events = list(cloud.run_autopilot_mission(mission, city="Bengaluru"))
+    kinds = [ev["kind"] for ev in events]
+
+    assert kinds[0] == "plan"
+    assert "step_start" in kinds
+    assert "step_done" in kinds
+    assert kinds[-1] == "complete"
+
+    complete = events[-1]
+    assert complete["spoken_summary"].strip()
+    assert "Bengaluru" in complete["summary_markdown"]
+    assert "AI Safety Benchmark Released" in complete["summary_markdown"]
+
+    # Task was created autonomously and cleaned of trailing email clause
+    tasks = cloud.list_tasks()["items"]
+    assert len(tasks) == 1
+    assert "ISO 27001" in tasks[0]["title"]
+    assert "draft an email" not in tasks[0]["title"].lower()
+
+    # Sensitive email was queued in Approval Centre (never silently sent)
+    approvals = cloud.list_approvals()
+    assert approvals["pending_count"] == 1
+    assert approvals["items"][0]["action"] == "send_email"
+    assert approvals["items"][0]["target"] == "team@example.com"
+
+    # Global Emergency Stop immediately blocks Auto-Pilot missions
+    cloud.trigger_emergency_stop("Unit test halt")
+    blocked_events = list(cloud.run_autopilot_mission("Run my daily briefing"))
+    assert len(blocked_events) == 1
+    assert blocked_events[0]["kind"] == "blocked"
+    assert "Emergency Stop" in blocked_events[0]["message"]

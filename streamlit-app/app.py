@@ -84,6 +84,26 @@ NOVA_CSS = """
     color: #94A3B8;
     margin: 2px 0 0 0;
   }
+  .nova-pilot-banner {
+    background: linear-gradient(90deg, rgba(0, 217, 255, 0.14), rgba(34, 197, 94, 0.14));
+    border: 1px solid rgba(34, 197, 94, 0.45);
+    border-radius: 14px;
+    padding: 0.7rem 1.05rem;
+    margin-bottom: 0.9rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .nova-pilot-hero {
+    background: radial-gradient(circle at 12% 20%, rgba(0, 217, 255, 0.16), transparent 52%),
+                linear-gradient(135deg, rgba(13, 21, 37, 0.94), rgba(10, 28, 46, 0.92));
+    border: 1px solid rgba(0, 217, 255, 0.36);
+    border-radius: 18px;
+    padding: 1.15rem 1.35rem;
+    margin-bottom: 1rem;
+    box-shadow: 0 12px 32px rgba(0, 217, 255, 0.10);
+  }
   div[data-testid="stMetric"] {
     background: rgba(13, 21, 37, 0.85);
     border: 1px solid rgba(0, 217, 255, 0.18);
@@ -167,6 +187,10 @@ def init_state() -> None:
         "last_mic_hash": None,
         "auto_speak": True,
         "autonomous_mode": True,
+        "autopilot_active": False,
+        "autopilot_history": [],
+        "pending_autopilot_goal": None,
+        "last_pilot_mic_hash": None,
         "weather_city": "Bengaluru",
     }
     for k, v in defaults.items():
@@ -249,6 +273,7 @@ def render_sidebar(
 
         pages = [
             "Command Centre",
+            "Auto-Pilot",
             "AI Chat & Voice",
             "Tasks & My Day",
             "Memory & Docs RAG",
@@ -256,6 +281,36 @@ def render_sidebar(
             "Automation & Approvals",
             "Settings & Diagnostics",
         ]
+
+        # Prominent Auto-Pilot Mode Toggle
+        pilot_now = bool(st.session_state.get("autopilot_active", False))
+        if pilot_now:
+            st.markdown(
+                '<span class="nova-badge nova-badge-ok">✦ AUTO-PILOT ACTIVE</span>',
+                unsafe_allow_html=True,
+            )
+        pilot_toggled = st.toggle(
+            "✦ Auto-Pilot Mode",
+            value=pilot_now,
+            help="Enables multi-step autonomous mission planning, Auto-Speak TTS, and authorised tool execution.",
+        )
+        if pilot_toggled != pilot_now:
+            st.session_state["autopilot_active"] = pilot_toggled
+            if pilot_toggled:
+                st.session_state["auto_speak"] = True
+                st.session_state["autonomous_mode"] = True
+                st.session_state["nav_page"] = "Auto-Pilot"
+                if prefs:
+                    maybe_speak(
+                        client,
+                        "NOVA Auto-Pilot mode activated. Tell me your mission or pick a preset.",
+                        prefs,
+                    )
+                st.toast("NOVA Auto-Pilot Mode Activated")
+            else:
+                st.toast("NOVA Auto-Pilot Mode Disengaged")
+            st.rerun()
+
         current_idx = (
             pages.index(st.session_state["nav_page"])
             if st.session_state["nav_page"] in pages
@@ -346,7 +401,7 @@ def page_command_centre(
         f"Status: **{readiness.get('ai_status_label')}**"
     )
 
-    col_city, col_ref, col_routine = st.columns([2, 1, 1.5])
+    col_city, col_ref, col_pilot, col_routine = st.columns([2, 1.1, 1.3, 1.4])
     with col_city:
         city = st.text_input(
             "Live Weather City",
@@ -356,9 +411,26 @@ def page_command_centre(
         )
         st.session_state["weather_city"] = city
     with col_ref:
-        refresh_clicked = st.button("Refresh Present Data", use_container_width=True)
+        refresh_clicked = st.button("Refresh Live Data", use_container_width=True)
+    with col_pilot:
+        pilot_btn_label = (
+            "✦ Open Auto-Pilot"
+            if st.session_state.get("autopilot_active")
+            else "✦ Launch Auto-Pilot"
+        )
+        if st.button(pilot_btn_label, use_container_width=True, type="primary"):
+            st.session_state["autopilot_active"] = True
+            st.session_state["auto_speak"] = True
+            st.session_state["autonomous_mode"] = True
+            st.session_state["nav_page"] = "Auto-Pilot"
+            maybe_speak(
+                client,
+                "NOVA Auto-Pilot mode activated. Tell me your mission or pick a preset.",
+                prefs,
+            )
+            st.rerun()
     with col_routine:
-        if st.button("Activate Daily Routines", use_container_width=True, type="primary"):
+        if st.button("Activate Daily Routines", use_container_width=True):
             try:
                 res = client.activate_routines()
                 st.success(res.get("message", "Autonomous routines active."))
@@ -511,6 +583,270 @@ def page_command_centre(
     if st.session_state.get("last_audio_bytes"):
         st.audio(st.session_state["last_audio_bytes"], format="audio/mpeg", autoplay=True)
         st.session_state["last_audio_bytes"] = None
+
+
+def page_autopilot(
+    client: NovaStreamlitClient | StandaloneCloudClient,
+    readiness: dict[str, Any],
+    prefs: dict[str, Any],
+    emergency: dict[str, Any] | None,
+) -> None:
+    is_stopped = bool(emergency and emergency.get("active"))
+    pilot_active = bool(st.session_state.get("autopilot_active", False))
+    state_badge = (
+        '<span class="nova-badge nova-badge-err">● EMERGENCY STOPPED</span>'
+        if is_stopped
+        else (
+            '<span class="nova-badge nova-badge-ok">✦ AUTO-PILOT ENGAGED</span>'
+            if pilot_active
+            else '<span class="nova-badge nova-badge-warn">● STANDBY</span>'
+        )
+    )
+    ai_engine = (
+        f"{readiness.get('ai_provider', 'AI')} · {prefs.get('preferred_model', 'auto')}"
+        if readiness.get("ai_configured")
+        else "Autonomous Tools Mode (Add GEMINI_API_KEY in Secrets for AI Synthesis)"
+    )
+
+    st.html(
+        f"""
+        <div class="nova-pilot-hero">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+              <div style="font-size:0.78rem;color:#67E8F9;text-transform:uppercase;letter-spacing:0.1em;font-weight:700;">
+                NOVA Autonomous Multi-Step Cockpit
+              </div>
+              <div style="font-size:1.45rem;font-weight:700;color:#E6F1FF;margin-top:2px;">
+                NOVA Auto-Pilot Mode
+              </div>
+              <div style="font-size:0.86rem;color:#94A3B8;margin-top:4px;">
+                Give NOVA a high-level mission by voice or text. NOVA plans steps, gathers live clock/weather/news,
+                creates tasks, queues sensitive emails in the Approval Centre, synthesises an executive plan, and speaks it aloud.
+              </div>
+            </div>
+            <div>{state_badge}</div>
+          </div>
+          <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;">
+            <span class="nova-badge">Engine: {ai_engine}</span>
+            <span class="nova-badge">Auto-Speak: {"ON" if st.session_state.get("auto_speak") else "OFF"}</span>
+            <span class="nova-badge">Safety: Emergency Stop &amp; Approval Centre Enforced</span>
+          </div>
+        </div>
+        """
+    )
+
+    # Top controls row
+    ctl1, ctl2, ctl3 = st.columns([1.4, 1.4, 2.2])
+    with ctl1:
+        if pilot_active:
+            if st.button("Disengage Auto-Pilot", use_container_width=True):
+                st.session_state["autopilot_active"] = False
+                st.rerun()
+        else:
+            if st.button("✦ Engage Auto-Pilot Mode", type="primary", use_container_width=True):
+                st.session_state["autopilot_active"] = True
+                st.session_state["auto_speak"] = True
+                st.session_state["autonomous_mode"] = True
+                maybe_speak(
+                    client,
+                    "NOVA Auto-Pilot mode engaged. Ready for your mission.",
+                    prefs,
+                )
+                st.rerun()
+    with ctl2:
+        city = st.text_input(
+            "Mission Weather City",
+            value=st.session_state.get("weather_city", "Bengaluru"),
+            label_visibility="collapsed",
+            placeholder="City (e.g. Bengaluru)...",
+        )
+        st.session_state["weather_city"] = city
+    with ctl3:
+        st.caption(
+            "Sensitive external actions (such as sending emails) are never executed silently — "
+            "Auto-Pilot queues them in **Automation & Approvals** for your one-click confirmation."
+        )
+
+    if is_stopped:
+        st.error(
+            "Global Emergency Stop is currently active. Click **Resume Operations** in the sidebar "
+            "before launching an Auto-Pilot mission."
+        )
+
+    # Voice + Text Mission Input
+    v_col, f_col = st.columns([1.6, 3.4])
+    voice_goal: str | None = None
+    with v_col:
+        pilot_clip = st.audio_input("Speak an Auto-Pilot Mission")
+        if pilot_clip is not None:
+            raw_audio = pilot_clip.getvalue()
+            clip_hash = hashlib.sha256(raw_audio).hexdigest()
+            if clip_hash != st.session_state.get("last_pilot_mic_hash"):
+                st.session_state["last_pilot_mic_hash"] = clip_hash
+                with st.spinner("Transcribing spoken Auto-Pilot mission..."):
+                    try:
+                        tr = client.transcribe_audio(
+                            raw_audio,
+                            filename=pilot_clip.name or "pilot.wav",
+                            mime=pilot_clip.type or "audio/wav",
+                            language=prefs.get("voice_language", "en-US"),
+                        )
+                        if tr.get("text", "").strip():
+                            voice_goal = tr["text"].strip()
+                            st.info(f"Mission heard: **{voice_goal}**")
+                        else:
+                            st.warning("No speech detected. Please try again.")
+                    except NovaClientError as err:
+                        st.error(f"Voice transcription failed: {err.message}")
+
+    typed_goal: str | None = None
+    with f_col:
+        with st.form("autopilot_mission_form", clear_on_submit=True):
+            goal_in = st.text_input(
+                "Mission Goal",
+                placeholder="e.g. Run my daily briefing, remind me to review ISO 27001 tomorrow, and draft an email to team@example.com",
+            )
+            launch_clicked = st.form_submit_button(
+                "✦ Launch Auto-Pilot Mission",
+                type="primary",
+                use_container_width=True,
+                disabled=is_stopped,
+            )
+            if launch_clicked and goal_in.strip():
+                typed_goal = goal_in.strip()
+
+    # One-Click Auto-Pilot Mission Presets
+    st.subheader("One-Click Auto-Pilot Missions")
+    presets = [
+        (
+            "Daily Pilot Routine",
+            "Run my full daily pilot routine with live weather, top headlines, and pending tasks",
+        ),
+        (
+            "Live Intel Briefing",
+            "Give me today's live intelligence briefing with weather and latest AI headlines",
+        ),
+        (
+            "Task & Study Plan",
+            "Review my tasks, remind me to review ISO 27001 controls tomorrow, and create an executive study plan",
+        ),
+        (
+            "Brief & Draft Email",
+            "Check my daily briefing and draft an email to team@example.com with today's status",
+        ),
+    ]
+    p_cols = st.columns(4)
+    for col, (label, preset_goal) in zip(p_cols, presets, strict=True):
+        with col:
+            if st.button(label, use_container_width=True, disabled=is_stopped):
+                st.session_state["autopilot_active"] = True
+                st.session_state["pending_autopilot_goal"] = preset_goal
+                st.rerun()
+
+    # Execute mission if triggered via voice, form, or preset
+    mission_goal = voice_goal or typed_goal or st.session_state.pop("pending_autopilot_goal", None)
+    if mission_goal:
+        st.session_state["autopilot_active"] = True
+        st.markdown(f"### Executing Mission: *{mission_goal}*")
+        final_result: dict[str, Any] | None = None
+        blocked_msg: str | None = None
+
+        with st.status("NOVA Auto-Pilot Executing Mission...", expanded=True) as status_box:
+            try:
+                for ev in client.run_autopilot_mission(
+                    mission_goal, city=st.session_state.get("weather_city", "Bengaluru")
+                ):
+                    kind = ev.get("kind")
+                    if kind == "blocked":
+                        blocked_msg = str(ev.get("message") or "Mission blocked.")
+                        st.error(blocked_msg)
+                        status_box.update(label="Auto-Pilot Blocked", state="error")
+                        break
+                    elif kind == "plan":
+                        planned = ev.get("steps") or []
+                        st.markdown(
+                            "**Mission Plan:** "
+                            + " → ".join(f"`{i}. {s}`" for i, s in enumerate(planned, 1))
+                        )
+                    elif kind == "step_done":
+                        st_code = ev.get("status", "info")
+                        icon = (
+                            "✓"
+                            if st_code == "success"
+                            else ("⏳" if st_code == "queued_approval" else "ℹ")
+                        )
+                        st.markdown(
+                            f"{icon} **Step {ev.get('index')}/{ev.get('total')} — "
+                            f"{ev.get('title')}**: {ev.get('detail')}"
+                        )
+                    elif kind == "complete":
+                        final_result = ev
+                        status_box.update(
+                            label="NOVA Auto-Pilot Mission Complete", state="complete"
+                        )
+            except NovaClientError as err:
+                blocked_msg = err.message
+                st.error(err.message)
+                status_box.update(label="Auto-Pilot Failed", state="error")
+
+        if final_result and not blocked_msg:
+            actions = final_result.get("actions") or []
+            render_action_pills(actions)
+            summary_md = str(final_result.get("summary_markdown") or "")
+            spoken_summary = str(final_result.get("spoken_summary") or "")
+            if summary_md:
+                st.markdown(summary_md)
+            history = list(st.session_state.get("autopilot_history") or [])
+            history.insert(
+                0,
+                {
+                    "goal": mission_goal,
+                    "summary_markdown": summary_md,
+                    "spoken_summary": spoken_summary,
+                    "actions": actions,
+                },
+            )
+            st.session_state["autopilot_history"] = history[:8]
+            maybe_speak(client, spoken_summary or summary_md[:600], prefs)
+
+    # Play any queued auto-spoken briefing audio immediately
+    if st.session_state.get("last_audio_bytes"):
+        st.audio(st.session_state["last_audio_bytes"], format="audio/mpeg", autoplay=True)
+        st.session_state["last_audio_bytes"] = None
+
+    # Recent Mission History
+    history_items = st.session_state.get("autopilot_history") or []
+    if history_items:
+        st.divider()
+        st.subheader(f"Recent Auto-Pilot Mission Log ({len(history_items)})")
+        for idx, item in enumerate(history_items):
+            with st.expander(f"✦ {item['goal']}", expanded=(idx == 0 and not mission_goal)):
+                render_action_pills(item.get("actions") or [])
+                st.markdown(item.get("summary_markdown") or "")
+                hc1, hc2 = st.columns(2)
+                with hc1:
+                    if st.button(
+                        "Speak Summary",
+                        key=f"pilot_speak_{idx}",
+                        use_container_width=True,
+                    ):
+                        maybe_speak(client, item.get("spoken_summary") or "", prefs)
+                        if st.session_state.get("last_audio_bytes"):
+                            st.audio(
+                                st.session_state["last_audio_bytes"],
+                                format="audio/mpeg",
+                                autoplay=True,
+                            )
+                            st.session_state["last_audio_bytes"] = None
+                with hc2:
+                    if st.button(
+                        "Re-run Mission",
+                        key=f"pilot_rerun_{idx}",
+                        use_container_width=True,
+                        disabled=is_stopped,
+                    ):
+                        st.session_state["pending_autopilot_goal"] = item["goal"]
+                        st.rerun()
 
 
 def page_chat_and_voice(
@@ -984,7 +1320,7 @@ def page_automation_and_approvals(client: NovaStreamlitClient, prefs: dict[str, 
                 "No approval requests yet. Sensitive external actions (emails, deletions) appear here."
             )
         for ap in items:
-            st.markdown(
+            st.html(
                 f"""
                 <div class="nova-card">
                   <span class="nova-badge {"nova-badge-warn" if ap["status"] == "pending" else "nova-badge-ok"}">
@@ -993,8 +1329,7 @@ def page_automation_and_approvals(client: NovaStreamlitClient, prefs: dict[str, 
                   <strong>{ap["action"]}</strong> → <code>{ap["target"]}</code>
                   <div style="font-size:0.82rem;color:#94A3B8;margin-top:4px;">{ap["expected_impact"]}</div>
                 </div>
-                """,
-                unsafe_allow_html=True,
+                """
             )
             if ap["status"] == "pending":
                 ac1, ac2 = st.columns(2)
@@ -1197,8 +1532,25 @@ def main() -> None:
             "Clock, weather, live news, tasks, RAG documents, and Edge TTS already work!"
         )
 
+    if st.session_state.get("autopilot_active") and page != "Auto-Pilot":
+        st.html(
+            """
+            <div class="nova-pilot-banner">
+              <div>
+                <strong style="color:#86EFAC;">✦ NOVA Auto-Pilot Mode Engaged</strong>
+                <span style="color:#94A3B8;font-size:0.84rem;margin-left:8px;">
+                  Auto-Speak &amp; Autonomous Tool Execution are active. Open Auto-Pilot in the sidebar for multi-step missions.
+                </span>
+              </div>
+              <span class="nova-badge nova-badge-ok">PILOT LIVE</span>
+            </div>
+            """
+        )
+
     if page == "Command Centre":
         page_command_centre(client, readiness, prefs)
+    elif page == "Auto-Pilot":
+        page_autopilot(client, readiness, prefs, emergency)
     elif page == "AI Chat & Voice":
         page_chat_and_voice(client, prefs)
     elif page == "Tasks & My Day":

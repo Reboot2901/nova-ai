@@ -395,3 +395,156 @@ class NovaStreamlitClient:
 
     def get_activity(self, limit: int = 40) -> dict[str, Any]:
         return self._request("GET", "/api/v1/activity", params={"limit": limit}, timeout=8.0)
+
+    def run_autopilot_mission(
+        self, goal: str, *, city: str = "Bengaluru"
+    ) -> Iterator[dict[str, Any]]:
+        """Run a multi-step Auto-Pilot mission against the local FastAPI backend."""
+        stop_state = self.get_emergency_stop()
+        if stop_state.get("active"):
+            yield {
+                "kind": "blocked",
+                "message": "Global Emergency Stop is active. Resume operations before starting Auto-Pilot.",
+            }
+            return
+
+        cleaned = goal.strip()
+        low = cleaned.lower()
+        steps: list[tuple[str, str]] = [
+            ("present", f"Gather live present data, telemetry & weather ({city})"),
+        ]
+        if any(
+            k in low
+            for k in ("open ", "launch ", "remind me", "add task", "send email", "stop all")
+        ):
+            steps.append(("autonomous", "Execute authorised autonomous tool command"))
+        steps.append(("ai_synthesis", "Synthesise executive Auto-Pilot plan via active AI model"))
+
+        total = len(steps)
+        yield {"kind": "plan", "goal": cleaned, "steps": [t for _, t in steps]}
+
+        context_lines: list[str] = []
+        actions_done: list[dict[str, Any]] = []
+        spoken_parts: list[str] = []
+
+        for idx, (step_key, title) in enumerate(steps, 1):
+            yield {"kind": "step_start", "index": idx, "total": total, "title": title}
+            if step_key == "present":
+                present = self.get_present_data(include_news=True, city=city or None)
+                snap = present.get("snapshot") or {}
+                clock = snap.get("clock") or {}
+                tel = snap.get("telemetry") or {}
+                wx = present.get("weather")
+                news = present.get("headlines") or []
+                context_lines.append(f"**Clock:** {clock.get('human_summary', '')}")
+                context_lines.append(
+                    f"**Tasks:** {snap.get('pending_tasks_count', 0)} pending · "
+                    f"**Approvals:** {snap.get('pending_approvals_count', 0)}"
+                )
+                if tel and tel.get("cpu_percent") is not None:
+                    context_lines.append(
+                        f"**Live PC:** CPU {tel['cpu_percent']}% · RAM {tel['memory_percent']}% · "
+                        f"Battery {tel.get('battery_percent', 'N/A')}%"
+                    )
+                if wx:
+                    context_lines.append(
+                        f"**Weather ({wx['location']}):** {wx['temperature_c']}°C, {wx['condition']}"
+                    )
+                if news:
+                    context_lines.append(
+                        "**Top Headlines:**\n" + "\n".join(f"- {n['title']}" for n in news[:3])
+                    )
+                actions_done.append(
+                    {
+                        "tool": "present_data",
+                        "label": f"Live Data ({clock.get('date_short', 'now')})",
+                        "status": "success",
+                    }
+                )
+                yield {
+                    "kind": "step_done",
+                    "index": idx,
+                    "total": total,
+                    "title": title,
+                    "status": "success",
+                    "detail": f"{clock.get('human_summary', 'Synced')} · {len(news)} headlines",
+                }
+            elif step_key == "autonomous":
+                res = self.execute_autonomous(cleaned)
+                if res.get("handled"):
+                    actions_done.extend(res.get("actions") or [])
+                    if res.get("spoken_reply"):
+                        spoken_parts.append(res["spoken_reply"])
+                        context_lines.append(f"**Action Result:** {res['spoken_reply']}")
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "success",
+                        "detail": res.get("spoken_reply") or "Executed.",
+                    }
+                else:
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "info",
+                        "detail": "Delegated to AI synthesis.",
+                    }
+            elif step_key == "ai_synthesis":
+                prefs = self.get_preferences()
+                ai_prompt = (
+                    f"Auto-Pilot Mission Goal: {cleaned}\n\n"
+                    f"Live Context:\n" + "\n".join(context_lines) + "\n\n"
+                    "Provide a concise executive Auto-Pilot summary and top 3 recommended next steps."
+                )
+                chunks: list[str] = []
+                used_model = prefs.get("preferred_model", "")
+                for ev_name, ev_data in self.stream_chat(
+                    message=ai_prompt,
+                    model=prefs.get("preferred_model"),
+                    routing_mode=prefs.get("ai_routing_mode"),
+                    temporary=True,
+                    autonomous_actions=False,
+                ):
+                    if ev_name == "delta":
+                        chunks.append(str(ev_data.get("text") or ""))
+                    elif ev_name == "done" and ev_data.get("model_used"):
+                        used_model = str(ev_data["model_used"])
+                summary = "".join(chunks).strip()
+                if summary:
+                    context_lines.append("\n### NOVA Executive Plan\n" + summary)
+                    spoken_parts = [summary[:700]]
+                    actions_done.append(
+                        {
+                            "tool": "ai_synthesis",
+                            "label": f"Plan via {used_model}",
+                            "status": "success",
+                        }
+                    )
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "success",
+                        "detail": f"Synthesised via {used_model}",
+                    }
+                else:
+                    yield {
+                        "kind": "step_done",
+                        "index": idx,
+                        "total": total,
+                        "title": title,
+                        "status": "info",
+                        "detail": "AI synthesis skipped.",
+                    }
+
+        yield {
+            "kind": "complete",
+            "summary_markdown": "\n\n".join(context_lines),
+            "spoken_summary": " ".join(spoken_parts) or "Auto-Pilot mission completed.",
+            "actions": actions_done,
+        }
